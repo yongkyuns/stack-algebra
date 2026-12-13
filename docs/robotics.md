@@ -29,6 +29,8 @@ assert_eq!(y.y, 2.0);
 components their dimensions contain. A three-dimensional vector has no `.w`.
 These fields borrow the vector's existing storage; they do not store another
 copy or a pointer in each value. Assigning `v.x` changes element zero directly.
+Numeric matrices and vectors also support `Default`, which initializes every
+element to its scalar default and works with derived application defaults.
 
 Quaternion arrays retain the scalar-first Hamilton convention:
 
@@ -117,6 +119,13 @@ The robotics module also supplies `skew`, rotation-vector conversion,
 angles and left/right Euler Jacobians, and a stable `angular_distance`. Euler
 Jacobians return `None` at their coordinate singularity.
 
+`triad_rotation` aligns two direction pairs, using the primary direction and
+the secondary direction's perpendicular component. Its matching
+`triad_rotation_direction` supplies the left rotation-vector derivative in
+target axes. Degenerate direction pairs are rejected without an arbitrary
+minimum angle. Gravity, sensor models, and the choice of observations belong
+to the application.
+
 ## Covariance operations in the core
 
 `Factor<N, C>` stores a fixed-capacity row-contiguous noise factor.
@@ -124,6 +133,12 @@ Jacobians return `None` at their coordinate singularity.
 diagonal `D`, representing `U D Uᵀ`. They support semidefinite covariances with
 exact zero directions. Invalid or indefinite inputs produce `NumericalError`;
 the implementation does not silently add jitter or clamp negative pivots.
+
+`Factor::compress_in_place` reduces a wide square-root factor with Givens
+rotations, without squaring away representable tiny noise amplitudes. Its
+column capacity is checked at compile time. `Udu::mahalanobis_psd` measures a
+residual within the covariance's support: a zero-variance direction requires
+an exactly zero transformed residual, with no variance floor.
 
 The `covariance` module supplies marginalization and common-noise conditioning,
 including considered coordinates, into a reusable `Conditioned<N, M>` output.

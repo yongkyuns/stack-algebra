@@ -2,13 +2,103 @@
 
 use stack_algebra::robotics::{
     left_jacobian, left_lift, left_project, normalization_derivative, rotation_derivative,
-    rotation_matrix, skew, Point3, Rotation, UnitQuaternion, Vector3,
+    rotation_matrix, skew, triad_rotation, triad_rotation_direction, Point3, Rotation,
+    UnitQuaternion, Vector3,
 };
 use stack_algebra::{mat, vector, Matrix, Quaternion, RotationMatrix, Vector};
 
 enum Sensor {}
 enum Car {}
 enum World {}
+
+#[test]
+fn triad_recovers_rotation_and_rejects_undefined_direction_pairs() {
+    let primary = vector![f64 => 0.2; -0.7; 1.3];
+    let secondary = vector![f64 => 1.4; 0.3; -0.2];
+    let truth = Rotation::<World, Sensor, f64>::from_euler_zyx(0.4, -0.2, 1.1)
+        .unwrap()
+        .matrix();
+    let target_primary = truth * primary * 2.0;
+    let target_secondary = truth * secondary * 0.25;
+    let actual = triad_rotation(&primary, &secondary, &target_primary, &target_secondary).unwrap();
+    for (actual, expected) in actual.iter().zip(truth.iter()) {
+        assert!((actual - expected).abs() < 8.0e-16);
+    }
+    let single = triad_rotation(
+        &primary.cast::<f32>(),
+        &secondary.cast::<f32>(),
+        &target_primary.cast::<f32>(),
+        &target_secondary.cast::<f32>(),
+    )
+    .unwrap();
+    for (actual, expected) in single.iter().zip(truth.iter()) {
+        assert!((f64::from(*actual) - expected).abs() < 3.0e-7);
+    }
+
+    let z = vector![f32 => 0.0; 0.0; 1.0];
+    let x = vector![f32 => 1.0; 0.0; 0.0];
+    assert!(triad_rotation(&Vector::zeros(), &x, &z, &x).is_none());
+    assert!(triad_rotation(&z, &(z * 2.0), &z, &x).is_none());
+    assert!(triad_rotation(&z, &x, &z, &z).is_none());
+    assert!(triad_rotation(&z, &vector![f32::NAN; 0.0; 0.0], &z, &x).is_none());
+    // A small but representable transverse direction is not thresholded away.
+    let nearly_parallel = vector![f32 => 1.0e-8; 0.0; 1.0];
+    assert_eq!(
+        triad_rotation(&z, &nearly_parallel, &z, &nearly_parallel),
+        Some(Matrix::eye())
+    );
+}
+
+#[test]
+fn triad_left_direction_matches_independent_central_differences() {
+    let input = [
+        vector![f64 => 0.2; -0.7; 1.3],
+        vector![f64 => 1.4; 0.3; -0.2],
+        vector![f64 => -0.4; 0.8; 1.1],
+        vector![f64 => 0.9; 1.2; -0.3],
+    ];
+    let rotation = triad_rotation(&input[0], &input[1], &input[2], &input[3]).unwrap();
+    let step = 1.0e-6;
+    for source in 0..4 {
+        for axis in 0..3 {
+            let mut directions = [Vector::<3, f64>::zeros(); 4];
+            directions[source][axis] = 1.0;
+            let direction = triad_rotation_direction(
+                &input[0],
+                &input[1],
+                &input[2],
+                &input[3],
+                &directions[0],
+                &directions[1],
+                &directions[2],
+                &directions[3],
+            )
+            .unwrap();
+            let mut plus = input;
+            let mut minus = input;
+            plus[source][axis] += step;
+            minus[source][axis] -= step;
+            let forward = triad_rotation(&plus[0], &plus[1], &plus[2], &plus[3]).unwrap();
+            let backward = triad_rotation(&minus[0], &minus[1], &minus[2], &minus[3]).unwrap();
+            let numerical = (forward - backward) / (2.0 * step);
+            let analytic = skew(&direction) * rotation;
+            for (actual, expected) in analytic.iter().zip(numerical.iter()) {
+                assert!((actual - expected).abs() < 3.0e-9);
+            }
+        }
+    }
+    assert!(triad_rotation_direction(
+        &Vector::zeros(),
+        &input[1],
+        &input[2],
+        &input[3],
+        &Vector::zeros(),
+        &Vector::zeros(),
+        &Vector::zeros(),
+        &Vector::zeros(),
+    )
+    .is_none());
+}
 
 #[test]
 fn named_coordinates_share_storage_and_frames_add_no_storage() {

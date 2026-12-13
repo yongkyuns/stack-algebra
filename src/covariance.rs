@@ -165,6 +165,58 @@ impl<const N: usize, const C: usize> Factor<N, C> {
     pub fn to_matrix(&self) -> Matrix<N, C> {
         self.storage.transpose()
     }
+
+    /// Reduces this rectangular square-root factor to `N` columns.
+    ///
+    /// Right Givens rotations produce a lower-triangular `L` with
+    /// `L * Lᵀ = F * Fᵀ`, up to floating-point rounding. This operates on
+    /// amplitudes directly: a representable tiny amplitude is retained even
+    /// when squaring it would underflow. Zero directions remain exact.
+    ///
+    /// The fixed column capacity must be at least the row count. All input
+    /// values are checked before modification. An arithmetic error can leave
+    /// the workspace partly reduced; the caller receives no output factor.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Factor;
+    /// let _ = Factor::<3, 2>::zero().compress_in_place();
+    /// ```
+    pub fn compress_in_place(&mut self) -> Result<Matrix<N, N>, NumericalError> {
+        const {
+            assert!(C >= N, "factor compression requires at least N columns");
+        }
+        for &value in self.storage.as_slice() {
+            check_finite(value)?;
+        }
+        for i in 0..N {
+            let (leading, remaining) = self.storage.data.split_at_mut(i + 1);
+            let pivot = &mut leading[i];
+            for k in (i + 1..C).rev() {
+                let a = pivot[i];
+                let b = pivot[k];
+                if b == 0.0 {
+                    continue;
+                }
+                let norm = <f32 as Float>::hypot(a, b);
+                check_finite(norm)?;
+                let cosine = a / norm;
+                let sine = b / norm;
+                for row in remaining.iter_mut() {
+                    let x = row[i];
+                    let y = row[k];
+                    row[i] = cosine * x + sine * y;
+                    row[k] = cosine * y - sine * x;
+                }
+                pivot[i] = norm;
+                pivot[k] = 0.0;
+            }
+        }
+        let reduced = Matrix::<N, N>::from_fn(|row, column| self.storage.data[row][column]);
+        for &value in reduced.as_slice() {
+            check_finite(value)?;
+        }
+        Ok(reduced)
+    }
 }
 
 impl<const N: usize, const C: usize> Default for Factor<N, C> {
@@ -541,6 +593,39 @@ impl<const N: usize> Udu<N> {
         }
         check_finite(sum)?;
         Ok(sum)
+    }
+
+    /// Squared Mahalanobis distance on the support of a semidefinite covariance.
+    ///
+    /// Zero-variance directions admit only an exactly zero transformed
+    /// residual. A residual outside that support returns [`NumericalError::Singular`];
+    /// no variance floor or tolerance makes an impossible residual admissible.
+    /// For a positive-definite covariance this is `rhsᵀ P⁻¹ rhs`.
+    ///
+    /// Contributions are accumulated in reverse coordinate order. The empty
+    /// covariance, and a zero covariance with zero residual, have distance zero.
+    pub fn mahalanobis_psd(&self, rhs: &Vector<N>) -> Result<f32, NumericalError> {
+        let mut whitened = Vector::<N>::zeros();
+        let mut distance = 0.0;
+        for i in (0..N).rev() {
+            let mut value = rhs[i];
+            check_finite(value)?;
+            for j in i + 1..N {
+                value -= self.upper[(i, j)] * whitened[j];
+            }
+            check_finite(value)?;
+            whitened[i] = value;
+            let variance = self.diagonal[i];
+            if variance == 0.0 {
+                if value != 0.0 {
+                    return Err(NumericalError::Singular);
+                }
+            } else {
+                distance += value * value / variance;
+            }
+        }
+        check_finite(distance)?;
+        Ok(distance)
     }
 
     /// Refactors `map * P * mapᵀ`, including all cross-covariances.

@@ -29,6 +29,14 @@ use core::mem;
 use core::mem::MaybeUninit;
 use core::ptr;
 
+impl<const M: usize, const N: usize, T: Default> Default for Matrix<M, N, T> {
+    /// Initializes each element with `T::default()`; numeric matrices are zero-filled.
+    #[inline]
+    fn default() -> Self {
+        Self::from_fn(|_, _| T::default())
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // Matrix<M,N,T> methods
 ////////////////////////////////////////////////////////////////////////////////

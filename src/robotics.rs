@@ -439,6 +439,143 @@ fn coefficient<T: Real>(value: f64) -> T {
     T::from(value).expect("rotation coefficient is representable")
 }
 
+#[inline]
+fn basis_unit<T: Real + ReductionScalar>(value: &Vector<3, T>) -> Option<(Vector<3, T>, T)> {
+    let norm = value.dot(value).sqrt();
+    (norm.is_finite() && norm > T::zero()).then(|| (*value / norm, norm))
+}
+
+#[inline]
+fn basis_unit_direction<T: Real + ReductionScalar>(
+    value: &Vector<3, T>,
+    direction: &Vector<3, T>,
+) -> Option<Vector<3, T>> {
+    let (unit, norm) = basis_unit(value)?;
+    Some((*direction - unit * unit.dot(direction)) / norm)
+}
+
+/// Constructs a right-handed orthonormal basis with `primary` as its Z axis.
+///
+/// The secondary vector selects the X direction perpendicular to Z. Two cross
+/// products retain that perpendicular direction when the vectors are nearly
+/// parallel. Columns are the X, Y, and Z axes. Zero, parallel, or non-finite
+/// directions and unrepresentable squared magnitudes return `None`; no angular
+/// threshold is imposed.
+#[inline]
+fn orthonormal_basis<T: Real + ReductionScalar>(
+    primary: &Vector<3, T>,
+    secondary: &Vector<3, T>,
+) -> Option<Matrix<3, 3, T>>
+where
+    for<'a> &'a T: Mul<&'a T, Output = T> + Sub<&'a T, Output = T>,
+{
+    let (z, _) = basis_unit(primary)?;
+    let (x, _) = basis_unit(&z.cross(secondary).cross(&z))?;
+    let y = z.cross(&x);
+    Some(Matrix::from_columns([
+        x.into_array(),
+        y.into_array(),
+        z.into_array(),
+    ]))
+}
+
+/// Directional derivative of [`orthonormal_basis`], with axes in columns.
+///
+/// The base vectors must define a valid basis. Direction values participate in
+/// ordinary floating-point arithmetic; non-finite derivatives propagate.
+#[inline]
+fn orthonormal_basis_direction<T: Real + ReductionScalar>(
+    primary: &Vector<3, T>,
+    secondary: &Vector<3, T>,
+    primary_direction: &Vector<3, T>,
+    secondary_direction: &Vector<3, T>,
+) -> Option<Matrix<3, 3, T>>
+where
+    for<'a> &'a T: Mul<&'a T, Output = T> + Sub<&'a T, Output = T>,
+{
+    let (z, _) = basis_unit(primary)?;
+    let dz = basis_unit_direction(primary, primary_direction)?;
+    let transverse = z.cross(secondary);
+    let dtransverse = dz.cross(secondary) + z.cross(secondary_direction);
+    let horizontal = transverse.cross(&z);
+    let dhorizontal = dtransverse.cross(&z) + transverse.cross(&dz);
+    let (x, _) = basis_unit(&horizontal)?;
+    let dx = basis_unit_direction(&horizontal, &dhorizontal)?;
+    let dy = dz.cross(&x) + z.cross(&dx);
+    Some(Matrix::from_columns([
+        dx.into_array(),
+        dy.into_array(),
+        dz.into_array(),
+    ]))
+}
+
+/// TRIAD rotation mapping two source directions into two target directions.
+///
+/// Primary directions align exactly; secondary directions set the remaining
+/// rotation through their perpendicular components. Each pair must have
+/// finite, nonzero primary and transverse directions. The squared magnitudes
+/// must remain representable; zero, parallel, and non-finite pairs are rejected.
+#[inline]
+pub fn triad_rotation<T: Real + MatrixScalar + ReductionScalar>(
+    source_primary: &Vector<3, T>,
+    source_secondary: &Vector<3, T>,
+    target_primary: &Vector<3, T>,
+    target_secondary: &Vector<3, T>,
+) -> Option<Matrix<3, 3, T>>
+where
+    for<'a> &'a T: Mul<&'a T, Output = T> + Sub<&'a T, Output = T>,
+{
+    Some(
+        orthonormal_basis(target_primary, target_secondary)?
+            * orthonormal_basis(source_primary, source_secondary)?.transpose(),
+    )
+}
+
+/// Left rotation-vector derivative of [`triad_rotation`].
+///
+/// The first four vectors define the rotation; the last four are their
+/// respective directions. The result is expressed in target axes and equals
+/// the axial vector of the antisymmetric part of `dR * R.transpose()`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn triad_rotation_direction<T: Real + MatrixScalar + ReductionScalar>(
+    source_primary: &Vector<3, T>,
+    source_secondary: &Vector<3, T>,
+    target_primary: &Vector<3, T>,
+    target_secondary: &Vector<3, T>,
+    source_primary_direction: &Vector<3, T>,
+    source_secondary_direction: &Vector<3, T>,
+    target_primary_direction: &Vector<3, T>,
+    target_secondary_direction: &Vector<3, T>,
+) -> Option<Vector<3, T>>
+where
+    for<'a> &'a T: Mul<&'a T, Output = T> + Sub<&'a T, Output = T>,
+{
+    let source = orthonormal_basis(source_primary, source_secondary)?;
+    let target = orthonormal_basis(target_primary, target_secondary)?;
+    let dsource = orthonormal_basis_direction(
+        source_primary,
+        source_secondary,
+        source_primary_direction,
+        source_secondary_direction,
+    )?;
+    let dtarget = orthonormal_basis_direction(
+        target_primary,
+        target_secondary,
+        target_primary_direction,
+        target_secondary_direction,
+    )?;
+    let rotation = target * source.transpose();
+    let derivative = dtarget * source.transpose() + target * dsource.transpose();
+    let tangent = derivative * rotation.transpose();
+    let half = coefficient::<T>(0.5);
+    Some(Vector::from_array([
+        half * (*tangent.at::<2, 1>() - *tangent.at::<1, 2>()),
+        half * (*tangent.at::<0, 2>() - *tangent.at::<2, 0>()),
+        half * (*tangent.at::<1, 0>() - *tangent.at::<0, 1>()),
+    ]))
+}
+
 /// Returns the skew matrix satisfying `skew(a) * b == a.cross(b)`.
 #[inline]
 pub fn skew<T: Real>(a: &Vector<3, T>) -> Matrix<3, 3, T> {

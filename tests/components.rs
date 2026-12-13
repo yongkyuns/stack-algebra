@@ -21,6 +21,14 @@ struct Aligned(u8);
 struct AlignedZst;
 
 #[test]
+fn matrix_default_supports_numeric_non_copy_and_empty_storage() {
+    assert_eq!(Matrix::<3, 2>::default(), Matrix::zeros());
+    let strings = Matrix::<2, 2, String>::default();
+    assert!(strings.iter().all(String::is_empty));
+    assert!(Matrix::<0, 4, String>::default().as_slice().is_empty());
+}
+
+#[test]
 fn component_views_match_array_layout() {
     assert_layout::<f32>();
     assert_layout::<f64>();

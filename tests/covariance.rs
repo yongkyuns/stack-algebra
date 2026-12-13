@@ -36,6 +36,68 @@ fn reference<const N: usize, const C: usize>(rows: &Factor<N, C>) -> Matrix<N, N
 }
 
 #[test]
+fn square_root_compression_preserves_covariance_without_squaring_tiny_amplitudes() {
+    let original = Factor::from_view(&mat![f32 =>
+        1.0, 0.2, 0.5, -0.3, 0.0;
+        0.1, 2.0, -0.4, 0.0, 0.2;
+        0.5, 0.3, 0.0, 3.0, 0.0;
+    ]);
+    let mut workspace = original;
+    let reduced = workspace.compress_in_place().unwrap();
+    let actual = reduced.cast::<f64>() * reduced.cast::<f64>().T();
+    for (actual, expected) in actual.iter().zip(reference(&original).iter()) {
+        assert!((actual - expected).abs() < 2.0e-6);
+    }
+    for row in 0..3 {
+        for column in row + 1..5 {
+            assert_eq!(workspace[(row, column)], 0.0);
+        }
+    }
+
+    let mut tiny = Factor::from_view(&mat![f32 => 0.0, 0.0, 2.0e-25; 0.0, 3.0e-25, 0.0]);
+    let reduced = tiny.compress_in_place().unwrap();
+    assert_eq!(reduced, mat![f32 => 2.0e-25, 0.0; 0.0, 3.0e-25]);
+    assert_eq!(
+        Factor::<0, 0>::zero().compress_in_place().unwrap(),
+        Matrix::<0, 0>::zeros()
+    );
+}
+
+#[test]
+fn square_root_compression_rejects_nonfinite_input_before_writes() {
+    let mut rows = Factor::from_view(&mat![f32 => 1.0, 2.0; 3.0, f32::INFINITY]);
+    let original = rows;
+    assert_eq!(rows.compress_in_place(), Err(NumericalError::NonFinite));
+    assert_eq!(rows, original);
+    let mut overflow = Factor::from_view(&mat![f32 => f32::MAX, f32::MAX]);
+    assert_eq!(overflow.compress_in_place(), Err(NumericalError::NonFinite));
+}
+
+#[test]
+fn semidefinite_distance_rejects_residuals_outside_exact_support() {
+    let rank_one = Udu::from_covariance(&mat![f32 => 4.0, 2.0; 2.0, 1.0]).unwrap();
+    assert_eq!(rank_one.mahalanobis_psd(&mat![6.0; 3.0]), Ok(9.0));
+    assert_eq!(
+        rank_one.mahalanobis_psd(&mat![6.25; 3.0]),
+        Err(NumericalError::Singular)
+    );
+    assert_eq!(Udu::<2>::zero().mahalanobis_psd(&Vector::zeros()), Ok(0.0));
+    assert_eq!(
+        Udu::<2>::zero().mahalanobis_psd(&mat![0.0; f32::MIN_POSITIVE]),
+        Err(NumericalError::Singular)
+    );
+    assert_eq!(Udu::<0>::zero().mahalanobis_psd(&Vector::zeros()), Ok(0.0));
+    assert_eq!(
+        rank_one.mahalanobis_psd(&mat![f32::NAN; 0.0]),
+        Err(NumericalError::NonFinite)
+    );
+    let full_rank = Udu::from_covariance(&mat![f32 => 4.0, 1.0; 1.0, 2.0]).unwrap();
+    let rhs = mat![f32 => 2.0; -3.0];
+    let expected = rhs.dot(&full_rank.solve(&rhs).unwrap());
+    assert!((full_rank.mahalanobis_psd(&rhs).unwrap() - expected).abs() < 1.0e-6);
+}
+
+#[test]
 fn factors_and_solves_correlated_covariance() {
     let original = Factor::from_view(&mat![f32 =>
         1.0, 0.2, 0.5, -0.3;
