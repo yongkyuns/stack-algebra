@@ -11,9 +11,17 @@ The baseline is fixed at `3c97ceb89ead00eed0c754e9f6bc8be38ccba326` (#49).
 Unlike `compare.py`, this comparison never runs the historical pre-repair
 implementation: both baseline and candidate support the changed-layout cases.
 The existing public benchmark fixture source is copied unchanged into both
-isolated builds. The script verifies candidate ancestry, uses a common lockfile
-and separate build directories, pins CPU affinity where supported, and alternates
-baseline/candidate execution order for twelve paired rounds.
+isolated builds. The script verifies candidate ancestry, preserves the baseline's
+external dependency versions in separate build directories, pins CPU affinity
+where supported, and alternates baseline/candidate execution order for twelve
+paired rounds.
+
+The baseline lockfile seeds each subsequent build. Before the locked build,
+`cargo update --workspace --offline` refreshes local package versions, including
+the stack-algebra version recorded for the selected revision. The driver rejects
+any external package whose name, version, source, or checksum was absent from the
+baseline lockfile; removing unused packages is allowed. All benchmark builds
+retain `--locked`.
 
 ## Component profiling
 
@@ -31,8 +39,12 @@ subtracted from whole-call measurements as an exact decomposition.
 - `samples.csv`: 3,456 whole-call measurements (144 cases, two revisions, twelve rounds).
 - `components.csv`: 288 baseline component measurements (48 cases, six rounds).
 - `summary.md`: paired median candidate/baseline ratios and observed ranges.
-- `provenance.json`, `cpu.txt`, `Cargo.lock`, build logs, original harness and
-  manifest, the driver, and the temporary profiling harness/shim.
+- `Cargo-baseline.lock`, `Cargo-candidate.lock`, and `Cargo-profile.lock`: the
+  actual lockfiles used by each build. `Cargo.lock` also retains the baseline.
+- `lockfiles.json`: filenames and SHA-256 hashes, also included in `provenance.json`.
+- `provenance.json`, `cpu.txt`, build logs, original harness and
+  manifest, the driver and its `compare.py` helper, and the temporary profiling
+  harness/shim.
 
 The 144 whole-call cases retain all #49 fixtures: f32/f64, Cholesky/LDLT,
 natural/identity-ordered retained-pattern recomputation, banded dimensions

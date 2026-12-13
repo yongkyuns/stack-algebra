@@ -13,6 +13,7 @@ import statistics
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 
 BEFORE = "f4fd7fdd8944c95a2951ef654c465271d1e4297c"
 REPAIRED = "65c9d37d598984034abc18e31f0ffabb12798854"
@@ -31,6 +32,30 @@ def capture(args, cwd, env=None):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def external_packages(lock):
+    return {
+        (package["name"], package["version"], package["source"], package.get("checksum"))
+        for package in tomllib.loads(lock.decode())["package"] if "source" in package
+    }
+
+
+def prepare_lockfile(manifest, root, env, baseline=None):
+    lock_path = manifest.parent / "Cargo.lock"
+    if baseline is None:
+        command = ["cargo", "generate-lockfile"]
+    else:
+        lock_path.write_bytes(baseline)
+        # Refresh local package versions while retaining compatible dependencies.
+        command = ["cargo", "update", "--workspace", "--offline"]
+    subprocess.run(command + ["--manifest-path", str(manifest)], cwd=root, env=env, check=True)
+    actual = lock_path.read_bytes()
+    if baseline is not None:
+        changed = external_packages(actual) - external_packages(baseline)
+        if changed:
+            raise ValueError(f"external dependencies differ from baseline: {sorted(changed, key=repr)}")
+    return actual
 
 
 def factor_nnz(n, kind):
@@ -141,7 +166,7 @@ def main():
         "rustc": capture(["rustc", "-Vv"], repo), "cargo": capture(["cargo", "-V"], repo),
         "rustflags": env["RUSTFLAGS"], "rounds": args.rounds,
         "release": {"opt_level": 3, "codegen_units": 1, "lto": False},
-        "files": {}, "source_sha256": {}, "binaries": {}, "order": [],
+        "files": {}, "source_sha256": {}, "binaries": {}, "lockfiles": {}, "order": [],
     }
     for path, name in [(tool / "src/main.rs", "harness.rs"), (tool / "Cargo.toml", "manifest.toml"),
                        (Path(__file__), "driver.py"), (tool / "test_compare.py", "test_compare.py")]:
@@ -166,13 +191,15 @@ def main():
                 shutil.rmtree(dest)
             shutil.copytree(tool, dest, ignore=shutil.ignore_patterns("target", "__pycache__", "Cargo.lock"))
             manifest = dest / "Cargo.toml"
+            actual_lock = prepare_lockfile(manifest, root, env, lock)
             if lock is None:
-                subprocess.run(["cargo", "generate-lockfile", "--manifest-path", str(manifest)], cwd=root, env=env, check=True)
-                lock = (dest / "Cargo.lock").read_bytes()
+                lock = actual_lock
                 (out / "Cargo.lock").write_bytes(lock)
                 provenance["lock_sha256"] = digest(lock)
-            else:
-                (dest / "Cargo.lock").write_bytes(lock)
+            lock_name = f"Cargo-{label}.lock"
+            (out / lock_name).write_bytes(actual_lock)
+            provenance["lockfiles"][label] = {"file": lock_name, "sha256": digest(actual_lock)}
+            (out / "lockfiles.json").write_text(json.dumps(provenance["lockfiles"], indent=2) + "\n")
             build_env = dict(env, CARGO_TARGET_DIR=str(root / "bench-target"))
             with (out / f"build-{label}.log").open("w") as log:
                 subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", str(manifest)],

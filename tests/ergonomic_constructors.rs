@@ -140,6 +140,10 @@ fn repeated_diagonal_evaluates_once_even_when_empty() {
         diagonal.as_slice(),
         &[0.5, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5]
     );
+    #[expect(
+        clippy::zero_repeat_side_effects,
+        reason = "verify that zero-length repetition evaluates its expression once"
+    )]
     let empty = diag![f64 => {
         calls.set(calls.get() + 1);
         0.5

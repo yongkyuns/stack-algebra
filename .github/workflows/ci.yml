@@ -255,7 +255,12 @@ jobs:
           --test sparse_empty
           --test sparse_permutation_contracts
           -- --test-threads=1
-      - run: cargo miri test --no-default-features --features robotics --test robotics -- --test-threads=1
+      - name: Check robotics memory safety with stable numerical assertions
+        env:
+          # Keep all memory/aliasing checks; only omit Miri's synthetic error
+          # on imprecise transcendental operations used in accuracy assertions.
+          MIRIFLAGS: -Zmiri-no-extra-rounding-error
+        run: cargo miri test --no-default-features --features robotics --test robotics -- --test-threads=1
       - name: Check covariance factor block views with Miri
         run: >-
           cargo miri test --no-default-features --test covariance
