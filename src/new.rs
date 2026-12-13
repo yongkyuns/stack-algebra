@@ -1,7 +1,7 @@
 //! Constructors and literal macros for fixed-size matrices.
 //!
 //! Matrices store columns in column-major order, but [`Matrix::from_rows`]
-//! accepts the more familiar row-major notation. The `matrix!` and `vector!`
+//! accepts the more familiar row-major notation. The `mat!` and `vector!`
 //! macros are usually the most readable choice in application code; use
 //! `from_fn` when values come from an index-based formula.
 //!
@@ -77,8 +77,7 @@ impl<const M: usize, const N: usize, T> Matrix<M, N, T>
 where
     T: Zero + Copy,
 {
-    /// Create a new matrix from an array of arrays in column-major order.
-    #[doc(hidden)]
+    /// Creates a matrix filled with zeros.
     #[inline]
     pub fn zeros() -> Self {
         Self::from_columns([[T::zero(); M]; N])
@@ -103,8 +102,7 @@ impl<const M: usize, const N: usize, T> Matrix<M, N, T>
 where
     T: One + Copy,
 {
-    /// Create a new matrix from an array of arrays in column-major order.
-    #[doc(hidden)]
+    /// Creates a matrix filled with ones.
     #[inline]
     pub fn ones() -> Self {
         Self::from_columns([[T::one(); M]; N])
@@ -115,8 +113,7 @@ impl<const D: usize, T> Matrix<D, D, T>
 where
     T: Zero + One + Copy,
 {
-    /// Create a new matrix from an array of arrays in column-major order.
-    #[doc(hidden)]
+    /// Creates a square identity matrix.
     #[inline]
     pub fn eye() -> Self {
         let mut m = Self::from_columns([[T::zero(); D]; D]);
@@ -127,27 +124,124 @@ where
     }
 }
 
+impl<const D: usize, T> Matrix<D, D, T>
+where
+    T: Zero + Copy,
+{
+    /// Creates a square matrix from its diagonal, with zeros elsewhere.
+    ///
+    /// The array length determines both dimensions. Storage is inline, including
+    /// for an empty diagonal. For literal values, see [`diag!`](crate::diag!).
+    ///
+    /// ```
+    /// use stack_algebra::Matrix;
+    /// let covariance = Matrix::from_diagonal([0.1_f64, 0.2, 0.3]);
+    /// assert_eq!(covariance[(1, 1)], 0.2);
+    /// assert_eq!(covariance[(0, 1)], 0.0);
+    /// ```
+    #[inline]
+    pub fn from_diagonal(diagonal: [T; D]) -> Self {
+        let mut matrix = Self::zeros();
+        for (index, value) in diagonal.into_iter().enumerate() {
+            matrix[(index, index)] = value;
+        }
+        matrix
+    }
+}
+
 /// Creates a matrix from row-major literal syntax.
 ///
 /// A semicolon separates rows; commas separate values within each row. The
-/// dimensions and scalar type are inferred from the literal.
+/// dimensions and scalar type are inferred from the entries and surrounding
+/// code. A `Scalar =>` prefix selects the scalar type without spelling out the
+/// dimensions or casting values. Without a type constraint, Rust defaults
+/// floating-point literals to `f64` and integer literals to `i32`.
+///
+/// Entries are evaluated once each, in column-major storage order. The macro
+/// supports non-`Copy` entries and can be used in constants and statics.
 ///
 /// ```
 /// use stack_algebra::{matrix, Matrix};
 /// let m: Matrix<2, 3, i32> = matrix![1, 2, 3; 4, 5, 6];
+/// let single = matrix![f32 => 1.0, 2.0; 3.0, 4.0];
 /// assert_eq!(m[(1, 2)], 6);
+/// assert_eq!(single[(1, 0)], 3.0_f32);
 /// ```
 #[macro_export]
 macro_rules! matrix {
+    ($ty:ty => $($($value:expr),+);+ $(;)?) => {{
+        // Check row lengths without evaluating entries. The column-major
+        // literal generator would otherwise discard extra entries in later rows.
+        let _ = [$([$({ let _ = ::core::stringify!($value); }),+]),+];
+        let data = $crate::proc_macro::matrix!($($($value),+);+);
+        let _: &[$ty] = data.as_flattened();
+        $crate::Matrix::from_columns(data)
+    }};
+    ($($($value:expr),+);+ $(;)?) => {
+        $crate::matrix!(_ => $($($value),+);+)
+    };
+    ($ty:ty =>) => {{
+        let data = [];
+        let _: &[$ty] = data.as_flattened();
+        $crate::Matrix::from_columns(data)
+    }};
+    () => {
+        $crate::matrix!(_ =>)
+    };
+}
+
+/// Short form of [`matrix!`], with the same fixed storage and shape checks.
+///
+/// ```
+/// use stack_algebra::{diag, mat};
+/// let a = mat![f32 => 1.0, 2.0; 3.0, 4.0];
+/// let x = mat![f32 => 5.0; 6.0];
+/// let y = a * x;
+/// assert_eq!(y, mat![17.0; 39.0]);
+/// let weighted = diag![2.0, 3.0] * x;
+/// assert_eq!(weighted, mat![10.0; 18.0]);
+/// ```
+///
+/// Rows must have equal lengths:
+///
+/// ```compile_fail
+/// use stack_algebra::mat;
+/// let _ = mat![1, 2; 3];
+/// ```
+///
+/// Extra entries in a later row are rejected as well:
+///
+/// ```compile_fail
+/// use stack_algebra::mat;
+/// let _ = mat![1; 2, 3];
+/// ```
+///
+/// Products still require matching inner dimensions:
+///
+/// ```compile_fail
+/// use stack_algebra::mat;
+/// let _ = mat![f32 => 1.0, 2.0] * mat![f32 => 3.0, 4.0];
+/// ```
+///
+/// Selecting a scalar type never performs an implicit conversion:
+///
+/// ```compile_fail
+/// use stack_algebra::mat;
+/// let double = 1.0_f64;
+/// let _ = mat![f32 => double];
+/// ```
+#[macro_export]
+macro_rules! mat {
     ($($data:tt)*) => {
-        $crate::Matrix::from_columns($crate::proc_macro::matrix!($($data)*))
+        $crate::matrix!($($data)*)
     };
 }
 
 /// Creates a row or column vector from literal syntax.
 ///
 /// Commas produce a one-row [`RowVector`](crate::RowVector); semicolons
-/// produce a one-column [`Vector`](crate::Vector).
+/// produce a one-column [`Vector`](crate::Vector). Scalar selection and
+/// inference follow [`matrix!`], including the optional `Scalar =>` prefix.
 ///
 /// ```
 /// use stack_algebra::{vector, RowVector, Vector};
@@ -159,7 +253,7 @@ macro_rules! matrix {
 #[macro_export]
 macro_rules! vector {
     ($($data:tt)*) => {
-        $crate::Matrix::from_columns($crate::proc_macro::matrix!($($data)*))
+        $crate::matrix!($($data)*)
     };
 }
 
@@ -167,17 +261,31 @@ macro_rules! vector {
 ///
 /// `zeros!(n)` creates `n`-by-`n`; `zeros!(rows, columns)` creates a
 /// rectangular matrix; and `zeros!(rows, columns, Scalar)` selects the scalar
-/// type explicitly.
+/// type explicitly. Shaped forms default to `f32`. Dimensions must be constant
+/// expressions. With no arguments, both shape and scalar come from context:
+///
+/// ```
+/// use stack_algebra::{mat, zeros, Matrix};
+/// let a = mat![f64 => 1.0, 2.0; 3.0, 4.0];
+/// let mut output = zeros!();
+/// a.mul_into(&a, &mut output);
+/// let empty: Matrix<0, 3, i32> = zeros!();
+/// assert_eq!(output, mat![7.0, 10.0; 15.0, 22.0]);
+/// assert!(empty.as_slice().is_empty());
+/// ```
 #[macro_export]
 macro_rules! zeros {
-    ($cols:expr) => {
-        $crate::Matrix::<$cols, $cols>::zeros()
+    () => {
+        $crate::Matrix::zeros()
     };
-    ($rows:expr, $cols:expr) => {{
-        $crate::Matrix::<$rows, $cols>::zeros()
+    ($cols:expr $(,)?) => {
+        $crate::Matrix::<{ $cols }, { $cols }>::zeros()
+    };
+    ($rows:expr, $cols:expr $(,)?) => {{
+        $crate::Matrix::<{ $rows }, { $cols }>::zeros()
     }};
-    ($rows:expr, $cols:expr, $ty:ty) => {{
-        $crate::Matrix::<$rows, $cols, $ty>::zeros()
+    ($rows:expr, $cols:expr, $ty:ty $(,)?) => {{
+        $crate::Matrix::<{ $rows }, { $cols }, $ty>::zeros()
     }};
 }
 
@@ -186,77 +294,95 @@ macro_rules! zeros {
 /// The argument forms mirror [`zeros!`].
 #[macro_export]
 macro_rules! ones {
-    ($cols:expr) => {
-        $crate::Matrix::<$cols, $cols>::ones()
+    () => {
+        $crate::Matrix::ones()
     };
-    ($rows:expr, $cols:expr) => {{
-        $crate::Matrix::<$rows, $cols>::ones()
+    ($cols:expr $(,)?) => {
+        $crate::Matrix::<{ $cols }, { $cols }>::ones()
+    };
+    ($rows:expr, $cols:expr $(,)?) => {{
+        $crate::Matrix::<{ $rows }, { $cols }>::ones()
     }};
-    ($rows:expr, $cols:expr, $ty:ty) => {{
-        $crate::Matrix::<$rows, $cols, $ty>::ones()
+    ($rows:expr, $cols:expr, $ty:ty $(,)?) => {{
+        $crate::Matrix::<{ $rows }, { $cols }, $ty>::ones()
     }};
 }
 
 /// Creates an identity matrix with ones on the main diagonal.
 ///
-/// The matrix is always square. Pass a scalar type as the second argument when
-/// inference cannot determine whether `f32` or `f64` is desired.
+/// `eye!(n)` uses `f32`; `eye!(n, Scalar)` selects a scalar type. The dimension
+/// must be a constant expression. `eye!()` infers the square dimension and
+/// scalar from context.
+///
+/// ```
+/// use stack_algebra::{eye, mat};
+/// let a = mat![f64 => 1.0, 2.0; 3.0, 4.0];
+/// assert_eq!(a + eye!(), mat![2.0, 2.0; 3.0, 5.0]);
+/// ```
+///
+/// An identity cannot have a rectangular type:
+///
+/// ```compile_fail
+/// use stack_algebra::{eye, Matrix};
+/// let _: Matrix<2, 3> = eye!();
+/// ```
 #[macro_export]
 macro_rules! eye {
-    ($dim:expr) => {
-        $crate::Matrix::<$dim, $dim>::eye()
+    () => {
+        $crate::Matrix::eye()
     };
-    ($dim:expr, $ty:ty) => {{
-        $crate::Matrix::<$dim, $dim, $ty>::eye()
+    ($dim:expr $(,)?) => {
+        $crate::Matrix::<{ $dim }, { $dim }>::eye()
+    };
+    ($dim:expr, $ty:ty $(,)?) => {{
+        $crate::Matrix::<{ $dim }, { $dim }, $ty>::eye()
     }};
 }
 
-/// Creates a diagonal matrix for two through six diagonal values.
+/// Creates a fixed-size diagonal matrix with zeros elsewhere.
 ///
-/// Values not supplied on the diagonal are zero. This macro is intended for
-/// small fixed-size matrices; use [`Matrix::from_fn`] for larger dimensions.
+/// The number of values determines the square dimension, with no fixed upper
+/// limit. `diag![value; N]` repeats a value along a constant-length diagonal,
+/// evaluating the value once, even when `N` is zero. Listed values are evaluated
+/// once each, from left to right. A trailing comma is allowed for a value list.
+///
+/// The default scalar remains `f32`. A `Scalar =>` prefix selects another type
+/// without casts. Use [`Matrix::from_diagonal`] with an existing array to infer
+/// both the scalar and dimensions from that array.
+///
+/// ```
+/// use stack_algebra::{diag, mat};
+/// let noise = diag![0.1, 0.2, 0.3];
+/// let precise = diag![f64 => 0.1, 0.2, 0.3,];
+/// let repeated = diag![i32 => 2; 3];
+/// assert_eq!(noise[(0, 1)], 0.0_f32);
+/// assert_eq!(precise[(2, 2)], 0.3_f64);
+/// assert_eq!(repeated, mat![2, 0, 0; 0, 2, 0; 0, 0, 2]);
+/// ```
+///
+/// Entries must match the selected scalar:
+///
+/// ```compile_fail
+/// use stack_algebra::diag;
+/// let _ = diag![f32 => 1.0_f64, 2.0];
+/// ```
 #[macro_export]
 macro_rules! diag {
-    ($d1:expr, $d2:expr) => {{
-        let mut m = $crate::Matrix::<2, 2>::zeros();
-        m[(0, 0)] = $d1;
-        m[(1, 1)] = $d2;
-        m
+    ($ty:ty => $value:expr; $dim:expr) => {{
+        let diagonal: [$ty; $dim] = [$value; $dim];
+        $crate::Matrix::from_diagonal(diagonal)
     }};
-    ($d1:expr, $d2:expr, $d3:expr) => {{
-        let mut m = $crate::Matrix::<3, 3>::zeros();
-        m[(0, 0)] = $d1;
-        m[(1, 1)] = $d2;
-        m[(2, 2)] = $d3;
-        m
+    ($ty:ty => $($value:expr),+ $(,)?) => {{
+        let diagonal = [$($value),+];
+        let _: &[$ty] = &diagonal;
+        $crate::Matrix::from_diagonal(diagonal)
     }};
-    ($d1:expr, $d2:expr, $d3:expr, $d4:expr) => {{
-        let mut m = $crate::Matrix::<4, 4>::zeros();
-        m[(0, 0)] = $d1;
-        m[(1, 1)] = $d2;
-        m[(2, 2)] = $d3;
-        m[(3, 3)] = $d4;
-        m
-    }};
-    ($d1:expr, $d2:expr, $d3:expr, $d4:expr, $d5:expr) => {{
-        let mut m = $crate::Matrix::<5, 5>::zeros();
-        m[(0, 0)] = $d1;
-        m[(1, 1)] = $d2;
-        m[(2, 2)] = $d3;
-        m[(3, 3)] = $d4;
-        m[(4, 4)] = $d5;
-        m
-    }};
-    ($d1:expr, $d2:expr, $d3:expr, $d4:expr, $d5:expr, $d6:expr) => {{
-        let mut m = $crate::Matrix::<6, 6>::zeros();
-        m[(0, 0)] = $d1;
-        m[(1, 1)] = $d2;
-        m[(2, 2)] = $d3;
-        m[(3, 3)] = $d4;
-        m[(4, 4)] = $d5;
-        m[(5, 5)] = $d6;
-        m
-    }};
+    ($value:expr; $dim:expr) => {
+        $crate::diag!(f32 => $value; $dim)
+    };
+    ($($value:expr),+ $(,)?) => {
+        $crate::diag!(f32 => $($value),+)
+    };
 }
 
 ////////////////////////////////////////////////////////////////////////////////
