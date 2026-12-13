@@ -12,7 +12,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from compare import FIELDS, capture, digest, read_samples
+from compare import FIELDS, capture, digest, prepare_lockfile, read_samples
 
 BASELINE = "3c97ceb89ead00eed0c754e9f6bc8be38ccba326"
 
@@ -139,12 +139,13 @@ def main():
         "rustc": capture(["rustc", "-Vv"], repo), "cargo": capture(["cargo", "-V"], repo),
         "rustflags": env["RUSTFLAGS"], "rounds": args.rounds,
         "release": {"opt_level": 3, "codegen_units": 1, "lto": False},
-        "binaries": {}, "source_sha256": {}, "order": [],
+        "binaries": {}, "source_sha256": {}, "lockfiles": {}, "order": [],
     }
     (out / "cpu.txt").write_text(capture(["lscpu"], repo) + "\n")
     (out / "harness.rs").write_text(harness)
     (out / "manifest.toml").write_bytes(manifest_bytes)
     (out / "driver.py").write_bytes(Path(__file__).read_bytes())
+    (out / "compare.py").write_bytes((tool / "compare.py").read_bytes())
     if hasattr(os, "sched_getaffinity"):
         allowed = sorted(os.sched_getaffinity(0))
         provenance["available_cpus"] = allowed
@@ -171,13 +172,15 @@ def main():
                 (out / "profile-shim.rs").write_text(SHIM)
             provenance["source_sha256"][label] = digest(source_path.read_bytes())
             manifest = dest / "Cargo.toml"
+            actual_lock = prepare_lockfile(manifest, root, env, lock)
             if lock is None:
-                subprocess.run(["cargo", "generate-lockfile", "--manifest-path", str(manifest)], cwd=root, env=env, check=True)
-                lock = (dest / "Cargo.lock").read_bytes()
+                lock = actual_lock
                 (out / "Cargo.lock").write_bytes(lock)
                 provenance["lock_sha256"] = digest(lock)
-            else:
-                (dest / "Cargo.lock").write_bytes(lock)
+            lock_name = f"Cargo-{label}.lock"
+            (out / lock_name).write_bytes(actual_lock)
+            provenance["lockfiles"][label] = {"file": lock_name, "sha256": digest(actual_lock)}
+            (out / "lockfiles.json").write_text(json.dumps(provenance["lockfiles"], indent=2) + "\n")
             build_env = dict(env, CARGO_TARGET_DIR=str(root / "bench-target"))
             with (out / f"build-{label}.log").open("w") as log:
                 subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", str(manifest)], cwd=root, env=build_env, stdout=log, stderr=subprocess.STDOUT, check=True)

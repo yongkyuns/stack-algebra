@@ -33,16 +33,26 @@ are outside timing. Coordinate references are constructed independently, and
 factor solves are checked in original coordinates before and after timing.
 
 Twelve rounds alternate before/candidate order; operation order reverses on odd
-rounds. Both isolated builds share one lockfile, Rust 1.98.0, opt-level 3, one
-codegen unit, no LTO, target-cpu=native and one selected CPU affinity. The driver
-checks every expected case, round, positive measurement, capacity, active entry
+rounds. Both isolated builds share baseline external dependency versions,
+Rust 1.98.0, opt-level 3, one codegen unit, no LTO, target-cpu=native and one
+selected CPU affinity. The driver checks every expected case, round, positive
+measurement, capacity, active entry
 count and symbolic fill count before generating a summary. Five Python tests
 exercise malformed/missing measurement rejection. Rust fixture checks run in
 debug and optimized builds before the two architecture evidence jobs start.
 
+The before lockfile seeds the candidate build. Before its locked build,
+`cargo update --workspace --offline` refreshes local package versions, including
+the selected stack-algebra revision. The driver rejects any external package
+whose name, version, source, or checksum was absent from the before lockfile;
+removing unused packages is allowed. Benchmark builds retain `--locked`.
+
 Artifacts retain 9,216 unique raw measurements per architecture, correctness-only
 outputs for both revisions, the driver/harness/manifest, all source hashes,
 compiler and CPU details, binary/lock hashes, build logs and regenerated summary.
+`Cargo-before.lock` and `Cargo-candidate.lock` contain the actual build lockfiles;
+`Cargo.lock` also retains the before lockfile. `lockfiles.json` records their
+filenames and SHA-256 hashes, also included in `provenance.json`.
 Ratios are paired-round medians with observed ranges, not confidence intervals or
 wall-clock gates. These are warm-cache synthetic hosted-runner workloads, not
 real-MCU latencies, cold-cache results or an architecture ranking. Per-call and
