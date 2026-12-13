@@ -17,12 +17,14 @@ use sse2::{X86Sse2Matmul, X86Sse2Reduction};
 
 #[inline]
 fn primitive_mul_add_f32(lhs: f32, rhs: f32, addend: f32) -> f32 {
-    f32::mul_add(lhs, rhs, addend)
+    // The inherent method is unavailable in no_std; an unqualified call can
+    // resolve to MatrixScalar::mul_add and recurse into this helper.
+    <f32 as num_traits::Float>::mul_add(lhs, rhs, addend)
 }
 
 #[inline]
 fn primitive_mul_add_f64(lhs: f64, rhs: f64, addend: f64) -> f64 {
-    f64::mul_add(lhs, rhs, addend)
+    <f64 as num_traits::Float>::mul_add(lhs, rhs, addend)
 }
 
 macro_rules! impl_kernel_scalar {

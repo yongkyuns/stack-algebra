@@ -74,7 +74,7 @@ jobs:
           RUSTFLAGS: ${{ matrix.rustflags }}
         run: >-
           cargo test --release --no-default-features
-          --test scalar_hook_contracts --test matrix_storage --test sparse_reuse_contracts
+          --test scalar_hook_contracts --test no_std_scalar --test matrix_storage --test sparse_reuse_contracts
           --test sparse_empty --test sparse_permutation_contracts
       - name: Check internal sparse pattern validation in release mode
         env:
@@ -128,7 +128,7 @@ jobs:
 
   embedded:
     name: Embedded targets, QEMU, and resources
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     env:
       STACK_USAGE_LIMIT_BYTES: 8192
       QUALIFICATION_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -137,7 +137,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.98.0
         with:
           targets: aarch64-unknown-none,thumbv6m-none-eabi,thumbv7em-none-eabihf,riscv32imc-unknown-none-elf,wasm32-unknown-unknown
-      - run: sudo apt-get update && sudo apt-get install --yes qemu-system-arm qemu-system-misc
+      - name: Install required QEMU emulators
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-system-arm qemu-system-riscv
+      - name: Verify all runtime test emulators are available
+        run: |
+          qemu-system-arm --version
+          qemu-system-riscv32 --version
+          qemu-system-aarch64 --version
       - run: rustup component add llvm-tools-preview
       - run: cargo install cargo-binutils --locked
       - run: cargo check --target thumbv6m-none-eabi --no-default-features
@@ -214,6 +222,7 @@ jobs:
       - run: >-
           cargo miri test --no-default-features
           --test matrix_storage
+          --test no_std_scalar
           --test scalar_hook_contracts
           --test view_ops
           --test fused_view_paths
