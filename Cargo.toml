@@ -6,7 +6,7 @@ repository = "https://github.com/yongkyuns/stack-algebra"
 homepage = "https://yongkyuns.github.io/stack-algebra/"
 documentation = "https://docs.rs/stack-algebra"
 readme = "README.md"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.87"
 license = "MIT OR Apache-2.0"
@@ -22,10 +22,12 @@ include = [
     "LICENSE-MIT",
 ]
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = []
+robotics = []
 std = ["num-traits/std"]
 
 [dependencies]

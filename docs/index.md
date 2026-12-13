@@ -23,7 +23,9 @@ terminal output come from executing the examples.
 | Runtime-active dimensions with a fixed maximum | `MatrixBuf<MAX_ROWS, MAX_COLS, T>` |
 | A DMA, generated, padded, or caller-owned buffer | `Map`, `StridedMap`, or `Block` |
 | Dense linear solves or least squares | Cholesky, LDLT, LU, QR, or SVD |
-| 3D rotations and rigid transforms | `Quaternion`, `RotationMatrix`, `Isometry` |
+| Frame-checked 3D algebra | `robotics::Vector3`, `Point3`, `Rotation` with `robotics` enabled |
+| Quaternions and rigid transforms | `Quaternion`, `RotationMatrix`, `Isometry` with `robotics` enabled |
+| Semidefinite covariance and common-noise conditioning | `Factor`, `Udu`, `covariance` |
 | A fixed or bounded sparse structure | Static CSC/CSR and block-sparse types |
 | An embedded target without `alloc` | The default `no_std` core |
 
@@ -61,6 +63,8 @@ a deliberate precision boundary.
   precision, and solver choices with small examples.
 - [Choosing an API](api-usage.md) is the practical decision guide for storage,
   views, decompositions, reuse, and sparse workflows.
+- [Robotics and safe access](robotics.md) covers named components, constant
+  coordinates, frames, unit rotations, and migration from the preceding API.
 - [Common use cases](use-cases.md) maps the library to estimation, calibration,
   control, geometry, sparse systems, and embedded loops.
 - [Capabilities and limits](features.md) is the compact inventory of what the

@@ -2,6 +2,53 @@
 
 All notable changes to `stack-algebra` are documented here. The project follows semantic versioning for the public Rust API.
 
+## 0.4.0 — Unreleased
+
+This development version contains intentional API changes to the preceding
+`0.3` source tree. It does not assert a registry publication for either version.
+Rust 1.87 remains the minimum supported version.
+
+### Added
+
+- Named vector components (`.x`, `.y`, `.z`, `.w`) borrow the existing inline
+  storage. `at::<ROW, COL>()`, `at_mut`, and constant-offset block methods reject
+  invalid coordinates at compile time. Dynamic indices remain checked.
+- Optional `robotics` support with frame-aware `Vector3`, `Point3`, and
+  `Rotation<To, From>`. `UnitQuaternion` is an alias for an unframed rotation;
+  it shares the same implementation and unit-length invariant.
+- Shared quaternion derivatives, rotation-vector exponential/Jacobian, skew
+  matrices, ZYX Euler conversion/Jacobians, and stable angular distance.
+- Fixed-capacity covariance `Factor`, single-precision `Udu`, projected diagonal
+  covariance, and common-noise conditioning with reusable output storage. Exact
+  zero directions are retained; no diagonal jitter or eigenvalue clipping is
+  applied silently.
+- Explicit array adapters, element mapping, and matrix-view output copying for
+  serialization and borrowed workspace boundaries.
+
+### Changed
+
+- Geometry exports (`Quaternion`, `RotationMatrix`, `AngleAxis`, `Isometry`,
+  `AffineTransform`) now require `features = ["robotics"]`. The feature adds no
+  dependencies and remains compatible with `no_std`.
+- `Quaternion::vector()` returns a `Vector<3, T>` value. Raw quaternion products
+  remain Hamilton products and retain magnitude; checked `Rotation` values
+  normalize on construction/composition and reuse their unit invariant during
+  rotation, matrix conversion, and inverse.
+- Quaternion normalization accepts any finite nonzero input, including extreme
+  finite magnitudes. Checked rotation-matrix conversion rejects scale, shear,
+  and reflection instead of silently interpreting them as a rotation.
+- Quaternion storage and array adapters use `[w, x, y, z]`; named quaternion
+  fields use that order. Four-dimensional vector components use `[x, y, z, w]`.
+
+### Fixed
+
+- Primitive scalar `mul_add` hooks use the qualified `num_traits` operation,
+  preventing recursive trait dispatch in `no_std` builds while retaining fused
+  arithmetic. The regression tests cover scalar and sparse products.
+
+See [Robotics and safe access](docs/robotics.md) for migration examples and the
+distinction between compile-time shape checks and runtime numerical validation.
+
 ## 0.3.0 — Pending publication
 
 This section prepares the stable `0.3.0` release; no publication date or release tag is asserted. It builds on the development milestone below. Final qualification must identify the exact release commit before publication.

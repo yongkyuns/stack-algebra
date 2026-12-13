@@ -25,9 +25,55 @@
 //! assert!((point[1] - 3.0).abs() < 1e-12);
 //! ```
 
-use core::ops::Mul;
+use core::ops::{Deref, Mul};
 
-use crate::{Matrix, MatrixScalar, Real, ReductionScalar, Vector};
+use crate::{Matrix, MatrixScalar, Real, ReductionScalar, Vector, Wxyz};
+
+/// Normalizes finite, nonzero components without forming their unscaled norm.
+pub(crate) fn normalize_components<const N: usize, T: Real>(values: [T; N]) -> Option<[T; N]> {
+    let mut scale = T::zero();
+    for value in values {
+        if !value.is_finite() {
+            return None;
+        }
+        scale = scale.max(value.abs());
+    }
+    if scale == T::zero() {
+        return None;
+    }
+    let scaled = values.map(|value| value / scale);
+    let norm = scaled
+        .iter()
+        .fold(T::zero(), |sum, value| sum + *value * *value)
+        .sqrt();
+    Some(scaled.map(|value| value / norm))
+}
+
+fn is_rotation_matrix<T: Real>(matrix: &Matrix<3, 3, T>) -> bool {
+    if matrix.as_slice().iter().any(|value| !value.is_finite()) {
+        return false;
+    }
+    let two = T::one() + T::one();
+    let eight = two * two * two;
+    let tolerance = eight * eight * T::epsilon();
+    for row in 0..3 {
+        for column in 0..3 {
+            let mut gram = T::zero();
+            for k in 0..3 {
+                gram = gram + matrix[(row, k)] * matrix[(column, k)];
+            }
+            let expected = if row == column { T::one() } else { T::zero() };
+            if !gram.is_finite() || (gram - expected).abs() > tolerance {
+                return false;
+            }
+        }
+    }
+    let determinant = matrix[(0, 0)]
+        * (matrix[(1, 1)] * matrix[(2, 2)] - matrix[(1, 2)] * matrix[(2, 1)])
+        + matrix[(0, 1)] * (matrix[(1, 2)] * matrix[(2, 0)] - matrix[(1, 0)] * matrix[(2, 2)])
+        + matrix[(0, 2)] * (matrix[(1, 0)] * matrix[(2, 1)] - matrix[(1, 1)] * matrix[(2, 0)]);
+    (determinant - T::one()).abs() <= tolerance
+}
 
 fn scaled_components<const N: usize, T: Real>(values: [T; N]) -> Result<(T, T), T> {
     let mut scale = T::zero();
@@ -55,257 +101,297 @@ fn stable_component_norm<const N: usize, T: Real>(values: [T; N]) -> T {
     }
 }
 
-/// A scalar-first quaternion `(w, x, y, z)`.
+/// A general scalar-first Hamilton quaternion with named `w`, `x`, `y`, `z` fields.
 ///
-/// Quaternions are preferred for composing rotations and interpolation. Use
-/// [`Quaternion::from_axis_angle`] or [`Quaternion::from_rotation_matrix`] to
-/// construct validated rotations, then [`Quaternion::rotate_vector`] to apply
-/// one without manually expanding the formula.
-///
-/// # Example
-///
-/// ```
-/// use stack_algebra::{vector, Quaternion};
-/// let q = Quaternion::from_axis_angle(
-///     &vector![0.0_f32; 0.0; 1.0],
-///     core::f32::consts::FRAC_PI_2,
-/// )
-/// .unwrap();
-/// let result = q.rotate_vector(&vector![1.0_f32; 0.0; 0.0]).unwrap();
-/// assert!(result[1] > 0.99);
-/// ```
+/// Arithmetic does not impose unit length. Use [`crate::robotics::Rotation`] or
+/// [`crate::robotics::UnitQuaternion`] to retain a validated rotation invariant.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Quaternion<T> {
-    scalar: T,
-    vector: Vector<3, T>,
+pub struct Quaternion<T = f32> {
+    coefficients: [T; 4],
+}
+
+impl<T> Quaternion<T> {
+    /// Creates a general quaternion from scalar-first components.
+    #[inline]
+    pub const fn new(w: T, x: T, y: T, z: T) -> Self {
+        Self::from_array([w, x, y, z])
+    }
+
+    /// Creates a quaternion at a scalar-first array boundary.
+    #[inline]
+    pub const fn from_array(coefficients: [T; 4]) -> Self {
+        Self { coefficients }
+    }
+
+    /// Creates a quaternion from a scalar-first four-element coefficient vector.
+    #[inline]
+    pub fn from_coefficients(coefficients: Vector<4, T>) -> Self {
+        let [coefficients] = coefficients.data;
+        Self { coefficients }
+    }
+
+    /// Returns scalar-first coefficients as an owned fixed-size column vector.
+    #[inline]
+    pub fn into_coefficients(self) -> Vector<4, T> {
+        Vector::from_columns([self.coefficients])
+    }
+
+    /// Returns the owned scalar-first array without converting the values.
+    #[inline]
+    pub fn into_array(self) -> [T; 4] {
+        self.coefficients
+    }
+
+    /// Borrows the scalar-first array for serialization or foreign interfaces.
+    #[inline]
+    pub const fn as_array(&self) -> &[T; 4] {
+        &self.coefficients
+    }
+}
+
+impl<T: Copy> Quaternion<T> {
+    /// Returns the scalar component.
+    #[inline]
+    pub fn scalar(&self) -> T {
+        self.w
+    }
+
+    /// Returns the three vector components.
+    #[inline]
+    pub fn vector(&self) -> Vector<3, T> {
+        Vector::from_columns([[self.x, self.y, self.z]])
+    }
+}
+
+impl<T> Deref for Quaternion<T> {
+    type Target = Wxyz<T>;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        Wxyz::from_array(&self.coefficients)
+    }
+}
+impl<T> core::ops::DerefMut for Quaternion<T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Wxyz::from_array_mut(&mut self.coefficients)
+    }
+}
+impl<T> core::ops::Index<usize> for Quaternion<T> {
+    type Output = T;
+    #[inline]
+    fn index(&self, index: usize) -> &T {
+        &self.coefficients[index]
+    }
+}
+impl<T> core::ops::IndexMut<usize> for Quaternion<T> {
+    #[inline]
+    fn index_mut(&mut self, index: usize) -> &mut T {
+        &mut self.coefficients[index]
+    }
+}
+
+macro_rules! quaternion_binary {
+    ($trait:ident, $method:ident, $op:tt) => {
+        impl<T: Copy + core::ops::$trait<Output = T>> core::ops::$trait for Quaternion<T> {
+            type Output = Self;
+            #[inline]
+            fn $method(self, rhs: Self) -> Self {
+                Self::new(self.w $op rhs.w, self.x $op rhs.x, self.y $op rhs.y, self.z $op rhs.z)
+            }
+        }
+    };
+}
+quaternion_binary!(Add, add, +);
+quaternion_binary!(Sub, sub, -);
+
+impl<T: Copy + core::ops::Neg<Output = T>> core::ops::Neg for Quaternion<T> {
+    type Output = Self;
+    #[inline]
+    fn neg(self) -> Self {
+        Self::new(-self.w, -self.x, -self.y, -self.z)
+    }
+}
+impl<T: Copy + Mul<Output = T>> Mul<T> for Quaternion<T> {
+    type Output = Self;
+    #[inline]
+    fn mul(self, rhs: T) -> Self {
+        Self::new(self.w * rhs, self.x * rhs, self.y * rhs, self.z * rhs)
+    }
+}
+impl<T: Copy + core::ops::Div<Output = T>> core::ops::Div<T> for Quaternion<T> {
+    type Output = Self;
+    #[inline]
+    fn div(self, rhs: T) -> Self {
+        Self::new(self.w / rhs, self.x / rhs, self.y / rhs, self.z / rhs)
+    }
+}
+impl<T> Mul for Quaternion<T>
+where
+    T: Copy + Mul<Output = T> + core::ops::Add<Output = T> + core::ops::Sub<Output = T>,
+{
+    type Output = Self;
+    #[inline]
+    fn mul(self, rhs: Self) -> Self {
+        Self::new(
+            self.w * rhs.w - (self.x * rhs.x + self.y * rhs.y + self.z * rhs.z),
+            self.w * rhs.x + rhs.w * self.x + (self.y * rhs.z - self.z * rhs.y),
+            self.w * rhs.y + rhs.w * self.y + (self.z * rhs.x - self.x * rhs.z),
+            self.w * rhs.z + rhs.w * self.z + (self.x * rhs.y - self.y * rhs.x),
+        )
+    }
 }
 
 impl<T: Real + MatrixScalar + ReductionScalar> Quaternion<T> {
-    /// Creates a quaternion from its scalar and vector components.
-    #[inline]
-    pub fn new(scalar: T, x: T, y: T, z: T) -> Self {
-        Self {
-            scalar,
-            vector: Vector::from_columns([[x, y, z]]),
-        }
-    }
-
-    /// Returns the identity rotation quaternion.
+    /// Returns the identity quaternion.
     #[inline]
     pub fn identity() -> Self {
         Self::new(T::one(), T::zero(), T::zero(), T::zero())
     }
 
-    /// Returns the scalar component.
-    #[inline]
-    pub fn scalar(&self) -> T {
-        self.scalar
-    }
-
-    /// Returns the vector component.
-    #[inline]
-    pub fn vector(&self) -> &Vector<3, T> {
-        &self.vector
-    }
-
-    /// Returns the raw squared norm.
-    ///
-    /// This directly accumulates component squares and may overflow for
-    /// extreme finite values. Use [`Self::norm`] for a scale-stable magnitude.
+    /// Returns the direct sum of component squares, which can overflow.
     #[inline]
     pub fn norm_squared(&self) -> T {
-        self.scalar * self.scalar
-            + self.vector[0] * self.vector[0]
-            + self.vector[1] * self.vector[1]
-            + self.vector[2] * self.vector[2]
+        self.dot(self)
     }
 
-    /// Returns the norm.
+    /// Returns the quaternion inner product.
+    #[inline]
+    pub fn dot(&self, rhs: &Self) -> T {
+        self.w * rhs.w + self.x * rhs.x + self.y * rhs.y + self.z * rhs.z
+    }
+
+    /// Returns a scale-stable norm, or infinity if the result is unrepresentable.
     #[inline]
     pub fn norm(&self) -> T {
-        stable_component_norm([self.scalar, self.vector[0], self.vector[1], self.vector[2]])
+        stable_component_norm(self.coefficients)
     }
 
-    /// Returns a normalized quaternion, or `None` for a zero/non-finite input.
+    /// Normalizes every finite nonzero quaternion, including extreme magnitudes.
     #[inline]
     pub fn normalized(&self) -> Option<Self> {
-        let norm = self.norm();
-        if !norm.is_finite() || norm <= T::epsilon() {
-            return None;
-        }
-        Some(Self {
-            scalar: self.scalar / norm,
-            vector: self.vector / norm,
-        })
+        Some(Self::from_array(normalize_components(self.coefficients)?))
     }
 
-    /// Returns the conjugate quaternion.
+    /// Returns the conjugate without imposing a unit-length constraint.
     #[inline]
     pub fn conjugate(&self) -> Self {
-        Self {
-            scalar: self.scalar,
-            vector: -self.vector,
-        }
+        Self::new(self.w, -self.x, -self.y, -self.z)
     }
 
-    /// Returns the multiplicative inverse, or `None` for a zero/non-finite input.
+    /// Returns the multiplicative inverse when its components are representable.
     #[inline]
     pub fn inverse(&self) -> Option<Self> {
-        let norm_squared = self.norm_squared();
-        if norm_squared.is_finite() && norm_squared > T::epsilon() {
-            return Some(Self {
-                scalar: self.scalar / norm_squared,
-                vector: -self.vector / norm_squared,
-            });
-        }
-        let (scale, sum) =
-            scaled_components([self.scalar, self.vector[0], self.vector[1], self.vector[2]])
-                .ok()?;
-        if scale <= T::epsilon() || sum <= T::zero() {
+        let (scale, sum) = scaled_components(self.coefficients).ok()?;
+        if scale == T::zero() {
             return None;
         }
-        Some(Self {
-            scalar: self.scalar / scale / scale / sum,
-            vector: -self.vector / scale / scale / sum,
-        })
+        let inverse = (self.conjugate() / scale) / sum / scale;
+        inverse
+            .coefficients
+            .iter()
+            .all(|x| x.is_finite())
+            .then_some(inverse)
     }
 
-    /// Creates a unit quaternion from an axis-angle pair.
+    /// Creates a unit quaternion from a finite angle and nonzero finite axis.
     #[inline]
     pub fn from_axis_angle(axis: &Vector<3, T>, angle: T) -> Option<Self> {
-        let axis_norm = stable_component_norm([axis[0], axis[1], axis[2]]);
-        if !angle.is_finite() || !axis_norm.is_finite() || axis_norm <= T::epsilon() {
+        if !angle.is_finite() {
             return None;
         }
-        let half_angle = angle / (T::one() + T::one());
-        let (sine, cosine) = half_angle.sin_cos();
-        Some(Self::new(
-            cosine,
-            axis[0] / axis_norm * sine,
-            axis[1] / axis_norm * sine,
-            axis[2] / axis_norm * sine,
-        ))
+        let [x, y, z] = normalize_components([axis.x, axis.y, axis.z])?;
+        let (sine, cosine) = (angle / (T::one() + T::one())).sin_cos();
+        Some(Self::new(cosine, x * sine, y * sine, z * sine))
     }
 
-    /// Converts this quaternion to a rotation matrix after normalization.
+    /// Normalizes this quaternion and constructs a validated rotation matrix.
     #[inline]
     pub fn to_rotation_matrix(&self) -> Option<RotationMatrix<T>> {
-        let normalized = self.normalized()?;
-        let two = T::one() + T::one();
-        let x = normalized.vector[0];
-        let y = normalized.vector[1];
-        let z = normalized.vector[2];
-        let w = normalized.scalar;
         Some(RotationMatrix {
-            matrix: Matrix::from_rows([
-                [
-                    T::one() - two * (y * y + z * z),
-                    two * (x * y - z * w),
-                    two * (x * z + y * w),
-                ],
-                [
-                    two * (x * y + z * w),
-                    T::one() - two * (x * x + z * z),
-                    two * (y * z - x * w),
-                ],
-                [
-                    two * (x * z - y * w),
-                    two * (y * z + x * w),
-                    T::one() - two * (x * x + y * y),
-                ],
-            ]),
+            matrix: crate::robotics::rotation_matrix(self.normalized()?),
         })
     }
 
-    /// Creates a quaternion from a rotation matrix.
+    /// Validates finite proper orthogonality before converting a matrix.
+    ///
+    /// Shears, scales, and reflections are rejected. Accumulated roundoff up to
+    /// `64 * T::epsilon()` is accepted in orthogonality and determinant checks.
     #[inline]
-    pub fn from_rotation_matrix(matrix: &Matrix<3, 3, T>) -> Option<Self> {
-        for value in matrix.as_slice() {
-            if !value.is_finite() {
-                return None;
-            }
+    pub fn from_rotation_matrix(m: &Matrix<3, 3, T>) -> Option<Self> {
+        if !is_rotation_matrix(m) {
+            return None;
         }
-        let trace = matrix[(0, 0)] + matrix[(1, 1)] + matrix[(2, 2)];
+        let trace = m[(0, 0)] + m[(1, 1)] + m[(2, 2)];
         let two = T::one() + T::one();
         let four = two + two;
-        let quaternion = if trace > T::zero() {
-            let scale = (trace + T::one()).sqrt() * two;
+        let q = if trace > T::zero() {
+            let s = two * (T::one() + trace).sqrt();
             Self::new(
-                scale / four,
-                (matrix[(2, 1)] - matrix[(1, 2)]) / scale,
-                (matrix[(0, 2)] - matrix[(2, 0)]) / scale,
-                (matrix[(1, 0)] - matrix[(0, 1)]) / scale,
+                s / four,
+                (m[(2, 1)] - m[(1, 2)]) / s,
+                (m[(0, 2)] - m[(2, 0)]) / s,
+                (m[(1, 0)] - m[(0, 1)]) / s,
             )
-        } else if matrix[(0, 0)] > matrix[(1, 1)] && matrix[(0, 0)] > matrix[(2, 2)] {
-            let scale = (T::one() + matrix[(0, 0)] - matrix[(1, 1)] - matrix[(2, 2)]).sqrt() * two;
+        } else if m[(0, 0)] >= m[(1, 1)] && m[(0, 0)] >= m[(2, 2)] {
+            let s = two * (T::one() + m[(0, 0)] - m[(1, 1)] - m[(2, 2)]).sqrt();
             Self::new(
-                (matrix[(2, 1)] - matrix[(1, 2)]) / scale,
-                scale / four,
-                (matrix[(0, 1)] + matrix[(1, 0)]) / scale,
-                (matrix[(0, 2)] + matrix[(2, 0)]) / scale,
+                (m[(2, 1)] - m[(1, 2)]) / s,
+                s / four,
+                (m[(0, 1)] + m[(1, 0)]) / s,
+                (m[(0, 2)] + m[(2, 0)]) / s,
             )
-        } else if matrix[(1, 1)] > matrix[(2, 2)] {
-            let scale = (T::one() + matrix[(1, 1)] - matrix[(0, 0)] - matrix[(2, 2)]).sqrt() * two;
+        } else if m[(1, 1)] >= m[(2, 2)] {
+            let s = two * (T::one() + m[(1, 1)] - m[(2, 2)] - m[(0, 0)]).sqrt();
             Self::new(
-                (matrix[(0, 2)] - matrix[(2, 0)]) / scale,
-                (matrix[(0, 1)] + matrix[(1, 0)]) / scale,
-                scale / four,
-                (matrix[(1, 2)] + matrix[(2, 1)]) / scale,
+                (m[(0, 2)] - m[(2, 0)]) / s,
+                (m[(1, 0)] + m[(0, 1)]) / s,
+                s / four,
+                (m[(1, 2)] + m[(2, 1)]) / s,
             )
         } else {
-            let scale = (T::one() + matrix[(2, 2)] - matrix[(0, 0)] - matrix[(1, 1)]).sqrt() * two;
+            let s = two * (T::one() + m[(2, 2)] - m[(0, 0)] - m[(1, 1)]).sqrt();
             Self::new(
-                (matrix[(1, 0)] - matrix[(0, 1)]) / scale,
-                (matrix[(0, 2)] + matrix[(2, 0)]) / scale,
-                (matrix[(1, 2)] + matrix[(2, 1)]) / scale,
-                scale / four,
+                (m[(1, 0)] - m[(0, 1)]) / s,
+                (m[(2, 0)] + m[(0, 2)]) / s,
+                (m[(2, 1)] + m[(1, 2)]) / s,
+                s / four,
             )
         };
-        quaternion.normalized()
+        q.normalized()
     }
 
-    /// Rotates a 3D vector, returning `None` for a zero/non-finite quaternion.
+    /// Normalizes this general quaternion and applies its rotation to a vector.
     #[inline]
     pub fn rotate_vector(&self, vector: &Vector<3, T>) -> Option<Vector<3, T>> {
         Some(self.to_rotation_matrix()?.apply(vector))
     }
 
-    /// Interpolates between two rotations using spherical linear interpolation.
+    /// Interpolates rotations along the shorter spherical arc.
     #[inline]
     pub fn slerp(&self, other: &Self, amount: T) -> Option<Self> {
+        if !amount.is_finite() {
+            return None;
+        }
         let first = self.normalized()?;
         let mut second = other.normalized()?;
-        let mut dot = first.scalar * second.scalar
-            + first.vector[0] * second.vector[0]
-            + first.vector[1] * second.vector[1]
-            + first.vector[2] * second.vector[2];
+        let mut dot = first.dot(&second);
         if dot < T::zero() {
-            second = Self {
-                scalar: -second.scalar,
-                vector: -second.vector,
-            };
+            second = -second;
             dot = -dot;
         }
         let near = T::epsilon().sqrt() * (T::one() + T::one());
         if dot > T::one() - near {
-            return Self {
-                scalar: first.scalar + amount * (second.scalar - first.scalar),
-                vector: first.vector + (second.vector - first.vector) * amount,
-            }
-            .normalized();
+            return (first + (second - first) * amount).normalized();
         }
         let angle = dot.max(-T::one()).min(T::one()).acos();
         let sine = angle.sin();
-        if !sine.is_finite() || sine.abs() <= T::epsilon() {
+        if !sine.is_finite() || sine == T::zero() {
             return None;
         }
-        let first_scale = ((T::one() - amount) * angle).sin() / sine;
-        let second_scale = (amount * angle).sin() / sine;
-        Self {
-            scalar: first.scalar * first_scale + second.scalar * second_scale,
-            vector: first.vector * first_scale + second.vector * second_scale,
-        }
-        .normalized()
+        (first * (((T::one() - amount) * angle).sin() / sine)
+            + second * ((amount * angle).sin() / sine))
+            .normalized()
     }
 }
 
@@ -325,13 +411,12 @@ impl<T: Real + MatrixScalar + ReductionScalar> AngleAxis<T> {
     /// Creates a normalized angle-axis rotation.
     #[inline]
     pub fn new(axis: &Vector<3, T>, angle: T) -> Option<Self> {
-        let norm = stable_component_norm([axis[0], axis[1], axis[2]]);
-        if !angle.is_finite() || !norm.is_finite() || norm <= T::epsilon() {
+        if !angle.is_finite() {
             return None;
         }
         Some(Self {
             angle,
-            axis: *axis / norm,
+            axis: Vector::from_columns([normalize_components([axis[0], axis[1], axis[2]])?]),
         })
     }
 
@@ -364,25 +449,6 @@ impl<T: Real + MatrixScalar + ReductionScalar> AngleAxis<T> {
     #[inline]
     pub fn to_rotation_matrix(&self) -> Option<RotationMatrix<T>> {
         self.to_quaternion().to_rotation_matrix()
-    }
-}
-
-impl<T: Real + MatrixScalar + ReductionScalar> Mul for Quaternion<T> {
-    type Output = Self;
-
-    #[inline]
-    fn mul(self, rhs: Self) -> Self::Output {
-        let w = self.scalar * rhs.scalar
-            - self.vector[0] * rhs.vector[0]
-            - self.vector[1] * rhs.vector[1]
-            - self.vector[2] * rhs.vector[2];
-        let cross = Vector::from_columns([[
-            self.vector[1] * rhs.vector[2] - self.vector[2] * rhs.vector[1],
-            self.vector[2] * rhs.vector[0] - self.vector[0] * rhs.vector[2],
-            self.vector[0] * rhs.vector[1] - self.vector[1] * rhs.vector[0],
-        ]]);
-        let vector = rhs.vector * self.scalar + self.vector * rhs.scalar + cross;
-        Self { scalar: w, vector }
     }
 }
 
@@ -445,20 +511,7 @@ impl<T: Real + MatrixScalar + ReductionScalar> RotationMatrix<T> {
     /// Creates a rotation matrix from an existing orthonormal matrix.
     #[inline]
     pub fn from_matrix(matrix: Matrix<3, 3, T>) -> Option<Self> {
-        let rotation = Quaternion::from_rotation_matrix(&matrix)?.to_rotation_matrix()?;
-        let tolerance = T::epsilon() * T::from(100).unwrap_or(T::one());
-        for row in 0..3 {
-            for column in 0..3 {
-                let expected = rotation.matrix[(row, column)];
-                let scale = T::one()
-                    .max(matrix[(row, column)].abs())
-                    .max(expected.abs());
-                if (matrix[(row, column)] - expected).abs() > tolerance * scale {
-                    return None;
-                }
-            }
-        }
-        Some(Self { matrix })
+        is_rotation_matrix(&matrix).then_some(Self { matrix })
     }
 
     /// Returns the underlying matrix.

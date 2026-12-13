@@ -1,0 +1,12 @@
+[package]
+name = "stack-algebra-access-codegen"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+stack-algebra = { path = "../..", default-features = false }
+
+[profile.release]
+codegen-units = 1
+panic = "abort"

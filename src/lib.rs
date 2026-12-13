@@ -75,7 +75,10 @@
 mod algebra;
 mod block_sparse;
 mod bounded;
+mod components;
+pub mod covariance;
 mod fmt;
+#[cfg(feature = "robotics")]
 mod geometry;
 mod index;
 mod iter;
@@ -83,6 +86,8 @@ mod kernels;
 mod new;
 mod num;
 mod ops;
+#[cfg(feature = "robotics")]
+pub mod robotics;
 mod sparse;
 mod util;
 mod view;
@@ -102,6 +107,9 @@ pub use block_sparse::{
     StaticBlockCscLdltPattern, StaticBlockCscMatrix, StaticBlockCsrMatrix,
 };
 pub use bounded::{MatrixBuf, MatrixBufError, MatrixBufView, MatrixBufViewMut};
+pub use components::{Wxyz, Xy, Xyz, Xyzw};
+pub use covariance::{Factor, NumericalError, Udu};
+#[cfg(feature = "robotics")]
 pub use geometry::{AffineTransform, AngleAxis, Isometry, Quaternion, RotationMatrix};
 pub use index::MatrixIndex;
 pub use kernels::{FactorizationScalar, MatrixScalar, ReductionScalar};
@@ -276,6 +284,36 @@ impl<const M: usize, const N: usize, T> Matrix<M, N, T> {
         } else {
             None
         }
+    }
+
+    /// Borrows a block whose dimensions and position are checked at compile time.
+    ///
+    /// No runtime bounds check is needed to construct the view.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    /// let matrix = Matrix::<3, 3>::zeros();
+    /// let _ = matrix.block_at::<2, 2, 2, 0>();
+    /// ```
+    #[inline]
+    pub fn block_at<const R: usize, const C: usize, const ROW: usize, const COL: usize>(
+        &self,
+    ) -> Block<'_, M, N, R, C, T> {
+        const {
+            assert!(ROW <= M && R <= M - ROW && COL <= N && C <= N - COL);
+        }
+        Block::new(self, ROW, COL)
+    }
+
+    /// Exclusively borrows a block with compile-time-checked dimensions and position.
+    #[inline]
+    pub fn block_mut_at<const R: usize, const C: usize, const ROW: usize, const COL: usize>(
+        &mut self,
+    ) -> BlockMut<'_, M, N, R, C, T> {
+        const {
+            assert!(ROW <= M && R <= M - ROW && COL <= N && C <= N - COL);
+        }
+        BlockMut::new(self, ROW, COL)
     }
 
     /// Returns a reference to an element in the matrix or `None` if out of

@@ -29,6 +29,12 @@ dispatch. A value can still be placed wherever the owner chooses: a local, a
 long-lived state object, static memory, or an external buffer exposed through a
 view.
 
+For readable fixed coordinates, vectors expose named components such as `.x`,
+and `at::<ROW, COL>()` / `at_mut` reject invalid matrix coordinates at compile
+time. Constant-offset `block_at` views provide the same extent guarantee for
+submatrices. Runtime coordinates retain checked access. See
+[Robotics and safe access](robotics.md) for examples and frame-aware algebra.
+
 ### Bounded runtime dimensions
 
 `MatrixBuf` is useful when a maximum size is known but the active region changes

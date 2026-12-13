@@ -33,6 +33,21 @@ use core::ptr;
 // Matrix<M,N,T> methods
 ////////////////////////////////////////////////////////////////////////////////
 impl<const M: usize, const N: usize, T> Matrix<M, N, T> {
+    /// Transforms each element without changing the compile-time dimensions.
+    #[inline]
+    pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> Matrix<M, N, U> {
+        Matrix::from_columns(self.data.map(|column| column.map(&mut f)))
+    }
+
+    /// Copies the elements into row-major interchange storage.
+    #[inline]
+    pub fn to_rows(&self) -> [[T; N]; M]
+    where
+        T: Copy,
+    {
+        core::array::from_fn(|row| core::array::from_fn(|column| self[(row, column)]))
+    }
+
     /// Creates a new matrix from its columns in column-major order.
     ///
     /// The outer array has `N` columns and each inner array has `M` rows. For
@@ -70,6 +85,40 @@ impl<const M: usize, const N: usize, T> Matrix<M, N, T> {
     #[inline]
     pub const fn from_column_major_order(data: [[T; M]; N]) -> Self {
         Self::from_columns(data)
+    }
+}
+
+impl<const M: usize, T> Matrix<M, 1, T> {
+    /// Creates a column vector from a fixed-size array without rearranging it.
+    #[inline]
+    pub const fn from_array(values: [T; M]) -> Self {
+        Self::from_columns([values])
+    }
+
+    /// Borrows the vector's fixed-size backing array without copying.
+    #[inline]
+    pub const fn as_array(&self) -> &[T; M] {
+        &self.data[0]
+    }
+
+    /// Exclusively borrows the vector's fixed-size backing array.
+    #[inline]
+    pub fn as_array_mut(&mut self) -> &mut [T; M] {
+        &mut self.data[0]
+    }
+
+    /// Returns the backing array without copying or rearranging elements.
+    #[inline]
+    pub fn into_array(self) -> [T; M] {
+        let [values] = self.data;
+        values
+    }
+}
+
+impl<const M: usize, T> From<[T; M]> for Matrix<M, 1, T> {
+    #[inline]
+    fn from(values: [T; M]) -> Self {
+        Self::from_array(values)
     }
 }
 

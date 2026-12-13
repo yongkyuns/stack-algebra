@@ -1,0 +1,792 @@
+//! Positive-semidefinite covariance factors and common-factor conditioning.
+//!
+//! [`Udu`] represents `P = U D Uᵀ`, with unit-upper `U` and nonnegative `D`.
+//! Rectangular factors are reduced directly in single precision, using two
+//! projection passes and compensated dot products. Zero pivots remain exact;
+//! the algorithms do not add diagonal noise or form a covariance inverse.
+//!
+//! [`Factor`] stores each logical row contiguously, so an active row can be
+//! processed without copying a column-major matrix into another workspace.
+//!
+//! ```
+//! use stack_algebra::{mat, Factor, Udu};
+//! let mut rows = Factor::from_view(&mat![f32 => 1.0, 1.0e-4; 1.0, 0.0]);
+//! let covariance = Udu::from_factor_in_place(&mut rows, 2).unwrap();
+//! assert!((covariance.pivots()[0] - 1.0e-8).abs() < 2.0e-15);
+//! ```
+
+use core::ops::{Add, Index, IndexMut, Mul};
+
+use crate::{Float, Matrix, MatrixRead, MatrixWrite, StridedMap, StridedMapMut, Vector, Zero};
+
+/// Computes the diagonal of `map * covariance * mapᵀ` directly.
+///
+/// Each output is one coordinate variance after the linear map. All input
+/// cross-covariances contribute, without constructing a full transformed
+/// covariance or any covariance-sized temporary. Terms are accumulated in
+/// output-axis, input-row, input-column order using the supplied scalar type.
+///
+/// This is a pure algebra operation: values are neither validated nor clipped.
+///
+/// ```
+/// use stack_algebra::{mat, covariance::projected_diagonal};
+/// let covariance = mat![f64 => 4.0, 1.0; 1.0, 3.0];
+/// let difference = mat![f64 => 1.0, -1.0];
+/// assert_eq!(projected_diagonal(&covariance, &difference)[0], 5.0);
+/// ```
+#[inline]
+pub fn projected_diagonal<const N: usize, const M: usize, T>(
+    covariance: &Matrix<N, N, T>,
+    map: &Matrix<M, N, T>,
+) -> Vector<M, T>
+where
+    T: Copy + Zero + Add<Output = T> + Mul<Output = T>,
+{
+    Vector::from_fn(|axis, _| {
+        let mut value = T::zero();
+        for row in 0..N {
+            for column in 0..N {
+                value = value + map[(axis, row)] * covariance[(row, column)] * map[(axis, column)];
+            }
+        }
+        value
+    })
+}
+
+/// An invalid or unrepresentable covariance calculation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumericalError {
+    /// An active dimension or output offset exceeds its fixed capacity.
+    InvalidDimension,
+    /// An active input or computed result is not finite.
+    NonFinite,
+    /// A variance or covariance pivot is negative.
+    NegativeVariance,
+    /// A supplied dense covariance is not exactly symmetric.
+    AsymmetricCovariance,
+    /// A required pivot is zero, or a zero pivot has a nonzero cross term.
+    Singular,
+    /// A nonzero factor row has an unrepresentable squared norm.
+    UnrepresentableCovariance,
+}
+
+/// Fixed-size factor workspace with `N` contiguous rows of `C` scalars.
+///
+/// Logical indexing is `(row, column)`, as for [`Matrix`]. The backing matrix
+/// is transposed (`Matrix<C, N>`), preserving contiguous rows for repeated dot
+/// products and row updates. There is no runtime shape metadata or allocation.
+/// Algorithms take the number of active columns explicitly.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Factor<const N: usize, const C: usize> {
+    storage: Matrix<C, N>,
+}
+
+impl<const N: usize, const C: usize> Factor<N, C> {
+    /// Creates zero-filled factor storage, including inactive columns.
+    pub const fn zero() -> Self {
+        Self {
+            storage: Matrix::from_columns([[0.0; C]; N]),
+        }
+    }
+
+    /// Evaluates `f(row, column)` once per element, in logical row order.
+    pub fn from_fn(mut f: impl FnMut(usize, usize) -> f32) -> Self {
+        Self {
+            storage: Matrix::from_fn(|column, row| f(row, column)),
+        }
+    }
+
+    /// Copies a matrix-shaped view into contiguous factor rows.
+    pub fn from_view<V: MatrixRead<N, C, f32>>(view: &V) -> Self {
+        Self::from_fn(|row, column| *view.get_in_bounds(row, column))
+    }
+
+    /// Borrows one complete contiguous row.
+    ///
+    /// # Panics
+    /// Panics when `row >= N`.
+    #[inline]
+    pub fn row(&self, row: usize) -> &[f32; C] {
+        &self.storage.data[row]
+    }
+
+    /// Mutably borrows one complete contiguous row.
+    ///
+    /// # Panics
+    /// Panics when `row >= N`.
+    #[inline]
+    pub fn row_mut(&mut self, row: usize) -> &mut [f32; C] {
+        &mut self.storage.data[row]
+    }
+
+    /// Iterates over contiguous rows without repeated row indexing.
+    #[inline]
+    pub fn rows(&self) -> core::slice::Iter<'_, [f32; C]> {
+        self.storage.data.iter()
+    }
+
+    /// Iterates mutably over contiguous rows.
+    #[inline]
+    pub fn rows_mut(&mut self) -> core::slice::IterMut<'_, [f32; C]> {
+        self.storage.data.iter_mut()
+    }
+
+    /// Borrows a logical block with compile-time-checked dimensions and offsets.
+    #[inline]
+    pub fn block_at<const R: usize, const K: usize, const ROW: usize, const COL: usize>(
+        &self,
+    ) -> StridedMap<'_, R, K, f32> {
+        const {
+            assert!(ROW <= N && R <= N - ROW && COL <= C && K <= C - COL);
+        }
+        let start = if R == 0 || K == 0 { 0 } else { ROW * C + COL };
+        StridedMap::from_slice(&self.storage.as_slice()[start..], C.max(1), 1)
+            .expect("factor block is within its fixed storage")
+    }
+
+    /// Mutably borrows a logical block without copying its row-major storage.
+    ///
+    /// Dimensions and offsets are checked at compile time. The view can be
+    /// passed directly to [`crate::matmul_view_into`] as reusable output.
+    #[inline]
+    pub fn block_mut_at<const R: usize, const K: usize, const ROW: usize, const COL: usize>(
+        &mut self,
+    ) -> StridedMapMut<'_, R, K, f32> {
+        const {
+            assert!(ROW <= N && R <= N - ROW && COL <= C && K <= C - COL);
+        }
+        let start = if R == 0 || K == 0 { 0 } else { ROW * C + COL };
+        StridedMapMut::from_slice(&mut self.storage.as_mut_slice()[start..], C.max(1), 1)
+            .expect("factor block is within its fixed storage")
+    }
+
+    /// Copies the logical factor into an ordinary column-major matrix.
+    pub fn to_matrix(&self) -> Matrix<N, C> {
+        self.storage.transpose()
+    }
+}
+
+impl<const N: usize, const C: usize> Default for Factor<N, C> {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
+impl<const N: usize, const C: usize> Index<usize> for Factor<N, C> {
+    type Output = [f32; C];
+
+    #[inline]
+    fn index(&self, row: usize) -> &Self::Output {
+        self.row(row)
+    }
+}
+
+impl<const N: usize, const C: usize> IndexMut<usize> for Factor<N, C> {
+    #[inline]
+    fn index_mut(&mut self, row: usize) -> &mut Self::Output {
+        self.row_mut(row)
+    }
+}
+
+impl<const N: usize, const C: usize> Index<(usize, usize)> for Factor<N, C> {
+    type Output = f32;
+
+    #[inline]
+    fn index(&self, (row, column): (usize, usize)) -> &Self::Output {
+        &self.row(row)[column]
+    }
+}
+
+impl<const N: usize, const C: usize> IndexMut<(usize, usize)> for Factor<N, C> {
+    #[inline]
+    fn index_mut(&mut self, (row, column): (usize, usize)) -> &mut Self::Output {
+        &mut self.row_mut(row)[column]
+    }
+}
+
+impl<const N: usize, const C: usize> MatrixRead<N, C, f32> for Factor<N, C> {
+    fn get(&self, row: usize, column: usize) -> Option<&f32> {
+        self.storage.data.get(row)?.get(column)
+    }
+}
+
+impl<const N: usize, const C: usize> MatrixWrite<N, C, f32> for Factor<N, C> {
+    fn get_mut(&mut self, row: usize, column: usize) -> Option<&mut f32> {
+        self.storage.data.get_mut(row)?.get_mut(column)
+    }
+}
+
+/// A fixed-size covariance factor `P = U D Uᵀ` in single precision.
+///
+/// Zero diagonal pivots represent exact fixed directions. They are valid for
+/// propagation, but [`Self::solve`] rejects a covariance with any zero pivot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Udu<const N: usize> {
+    upper: Matrix<N, N>,
+    diagonal: Vector<N>,
+}
+
+impl<const N: usize> Udu<N> {
+    /// An exact zero covariance, also suitable for caller-owned factor output.
+    pub const fn zero() -> Self {
+        let mut upper = [[0.0; N]; N];
+        let mut i = 0;
+        while i < N {
+            upper[i][i] = 1.0;
+            i += 1;
+        }
+        Self {
+            upper: Matrix::from_columns(upper),
+            diagonal: Vector::from_columns([[0.0; N]]),
+        }
+    }
+
+    /// Constructs a covariance from independent coordinate variances.
+    pub fn from_diagonal(diagonal: Vector<N>) -> Result<Self, NumericalError> {
+        for &value in diagonal.as_slice() {
+            check_finite(value)?;
+            if value < 0.0 {
+                return Err(NumericalError::NegativeVariance);
+            }
+        }
+        Ok(Self {
+            upper: Matrix::eye(),
+            diagonal,
+        })
+    }
+
+    /// Factors an exactly symmetric dense covariance.
+    ///
+    /// This is useful for an initial covariance supplied by a caller. Repeated
+    /// propagation should prefer [`Self::from_factor_in_place`], which preserves
+    /// small independent directions without covariance subtraction.
+    pub fn from_covariance(covariance: &Matrix<N, N>) -> Result<Self, NumericalError> {
+        for i in 0..N {
+            for j in 0..N {
+                check_finite(covariance[(i, j)])?;
+                if covariance[(i, j)] != covariance[(j, i)] {
+                    return Err(NumericalError::AsymmetricCovariance);
+                }
+            }
+        }
+        let mut result = Self::zero();
+        for j in (0..N).rev() {
+            let mut diagonal = covariance[(j, j)];
+            for k in j + 1..N {
+                diagonal -= result.upper[(j, k)] * result.diagonal[k] * result.upper[(j, k)];
+            }
+            check_finite(diagonal)?;
+            if diagonal < 0.0 {
+                return Err(NumericalError::NegativeVariance);
+            }
+            result.diagonal[j] = diagonal;
+            for i in 0..j {
+                let mut cross = covariance[(i, j)];
+                for k in j + 1..N {
+                    cross -= result.upper[(i, k)] * result.diagonal[k] * result.upper[(j, k)];
+                }
+                if diagonal == 0.0 {
+                    if cross != 0.0 {
+                        return Err(NumericalError::Singular);
+                    }
+                } else {
+                    result.upper[(i, j)] = cross / diagonal;
+                    check_finite(result.upper[(i, j)])?;
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    /// Factors `rows * rowsᵀ` using the first `columns` columns.
+    ///
+    /// Active rows are overwritten with orthogonal residuals. Inactive columns
+    /// are neither read nor changed. Scratch may change on a numerical error.
+    pub fn from_factor_in_place<const C: usize>(
+        rows: &mut Factor<N, C>,
+        columns: usize,
+    ) -> Result<Self, NumericalError> {
+        let mut result = Self::zero();
+        Self::factor_into(rows, columns, &mut result)?;
+        Ok(result)
+    }
+
+    /// Factors directly into caller-owned storage without a matrix-sized return.
+    ///
+    /// Invalid dimensions and non-finite active inputs are rejected before any
+    /// writes. A later numerical error may change both scratch and output; the
+    /// caller must discard or recompute that output before using it as a factor.
+    pub fn factor_into<const C: usize>(
+        rows: &mut Factor<N, C>,
+        columns: usize,
+        result: &mut Self,
+    ) -> Result<(), NumericalError> {
+        validate_factor(rows, N, columns)?;
+        // A zero latent column contributes no stochastic direction. This exact
+        // bound stops roundoff from creating extra pivots after all available
+        // independent sources have been spanned.
+        let source_count = (0..columns)
+            .filter(|&column| rows.rows().any(|row| row[column] != 0.0))
+            .count();
+        result.diagonal.as_mut_slice().fill(0.0);
+        result.upper.as_mut_slice().fill(0.0);
+        for i in 0..N {
+            result.upper[(i, i)] = 1.0;
+        }
+        let mut rank = 0;
+        for j in (0..N).rev() {
+            if rank == source_count {
+                for row in rows.rows_mut().take(j + 1) {
+                    row[..columns].fill(0.0);
+                }
+                break;
+            }
+            let (preceding, trailing) = rows.storage.data.split_at_mut(j);
+            let pivot = &trailing[0][..columns];
+            let diagonal = compensated_dot(pivot, pivot);
+            check_finite(diagonal)?;
+            result.diagonal[j] = diagonal;
+            if diagonal == 0.0 {
+                if pivot.iter().any(|&value| value != 0.0) {
+                    return Err(NumericalError::UnrepresentableCovariance);
+                }
+                continue;
+            }
+            rank += 1;
+            let coefficients = &mut result.upper.data[j][..j];
+            for (row, coefficient) in preceding.iter_mut().zip(coefficients) {
+                let active = &mut row[..columns];
+                for _ in 0..2 {
+                    let projection = compensated_dot(active, pivot) / diagonal;
+                    check_finite(projection)?;
+                    *coefficient += projection;
+                    for (value, &base) in active.iter_mut().zip(pivot) {
+                        *value -= projection * base;
+                    }
+                }
+                check_finite(*coefficient)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Borrows the unit-upper factor.
+    pub const fn upper(&self) -> &Matrix<N, N> {
+        &self.upper
+    }
+
+    /// Borrows the pivots of `D`, which are not the marginal variances.
+    pub const fn pivots(&self) -> &Vector<N> {
+        &self.diagonal
+    }
+
+    /// Writes `U sqrt(D)` into existing factor columns without a large temporary.
+    ///
+    /// The destination is unchanged if the selected range exceeds its capacity.
+    pub fn write_square_root<const C: usize>(
+        &self,
+        destination: &mut Factor<N, C>,
+        first_column: usize,
+    ) -> Result<(), NumericalError> {
+        if first_column > C || N > C - first_column {
+            return Err(NumericalError::InvalidDimension);
+        }
+        for j in 0..N {
+            let scale = <f32 as Float>::sqrt(self.diagonal[j]);
+            for (i, row) in destination.rows_mut().enumerate() {
+                row[first_column + j] = self.upper[(i, j)] * scale;
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns `U sqrt(D)` as an ordinary square matrix.
+    pub fn square_root(&self) -> Matrix<N, N> {
+        let mut result = Matrix::zeros();
+        for j in 0..N {
+            let scale = <f32 as Float>::sqrt(self.diagonal[j]);
+            for i in 0..=j {
+                result[(i, j)] = self.upper[(i, j)] * scale;
+            }
+        }
+        result
+    }
+
+    /// Computes marginal variances without constructing a dense covariance.
+    pub fn variances(&self) -> Vector<N> {
+        let mut result = Vector::zeros();
+        for i in 0..N {
+            for j in i..N {
+                // Weight first: U may be large while U D Uᵀ remains finite.
+                result[i] += self.upper[(i, j)] * self.diagonal[j] * self.upper[(i, j)];
+            }
+        }
+        result
+    }
+
+    /// Computes marginal variances of `map * error`, retaining cross-covariances.
+    ///
+    /// Projects one square-root column at a time instead of forming `P` or a
+    /// full transformed square root.
+    pub fn projected_variances<const M: usize>(
+        &self,
+        map: &Matrix<M, N>,
+    ) -> Result<Vector<M>, NumericalError> {
+        for &value in map.as_slice() {
+            check_finite(value)?;
+        }
+        let mut result = Vector::<M>::zeros();
+        for j in 0..N {
+            let scale = <f32 as Float>::sqrt(self.diagonal[j]);
+            let column: Vector<N> = Vector::from_fn(|i, _| self.upper[(i, j)] * scale);
+            for i in 0..M {
+                let projected = compensated_sum((0..N).map(|k| map[(i, k)] * column[k]));
+                result[i] += projected * projected;
+            }
+        }
+        for &value in result.as_slice() {
+            check_finite(value)?;
+        }
+        Ok(result)
+    }
+
+    /// Reconstructs `P`, primarily for diagnostics and independent comparisons.
+    pub fn to_covariance(&self) -> Matrix<N, N> {
+        let mut result = Matrix::zeros();
+        for i in 0..N {
+            for j in i..N {
+                let mut value = 0.0;
+                for k in j..N {
+                    value += self.upper[(i, k)] * self.diagonal[k] * self.upper[(j, k)];
+                }
+                result[(i, j)] = value;
+                result[(j, i)] = value;
+            }
+        }
+        result
+    }
+
+    /// Solves `P x = rhs` with triangular solves and diagonal division.
+    ///
+    /// Right-hand sides have the same compile-time dimension:
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::{mat, Udu};
+    /// let covariance = Udu::from_diagonal(mat![1.0; 2.0]).unwrap();
+    /// let _ = covariance.solve(&mat![1.0; 2.0; 3.0]);
+    /// ```
+    pub fn solve(&self, rhs: &Vector<N>) -> Result<Vector<N>, NumericalError> {
+        self.solve_leading(rhs, N)
+    }
+
+    /// Solves a leading active block of a factor whose remaining pivots are zero.
+    ///
+    /// Entries beyond `size` in `rhs` are ignored and the returned tail is zero.
+    /// The factor must describe a zero-padded active covariance, as returned by
+    /// [`marginal`]; this does not extract a principal block of a general factor.
+    pub fn solve_leading(&self, rhs: &Vector<N>, size: usize) -> Result<Vector<N>, NumericalError> {
+        if size > N {
+            return Err(NumericalError::InvalidDimension);
+        }
+        let mut result = Vector::<N>::zeros();
+        for i in (0..size).rev() {
+            check_finite(rhs[i])?;
+            if self.diagonal[i] <= 0.0 {
+                return Err(NumericalError::Singular);
+            }
+            let mut value = rhs[i];
+            for j in i + 1..size {
+                value -= self.upper[(i, j)] * result[j];
+            }
+            result[i] = value;
+        }
+        for i in 0..size {
+            result[i] /= self.diagonal[i];
+            check_finite(result[i])?;
+        }
+        for i in 0..size {
+            let mut value = result[i];
+            for j in 0..i {
+                value -= self.upper[(j, i)] * result[j];
+            }
+            check_finite(value)?;
+            result[i] = value;
+        }
+        Ok(result)
+    }
+
+    /// Computes `rhsᵀ P⁻¹ rhs` as a positive sum for a zero-padded active factor.
+    ///
+    /// The leading-block restriction is the same as [`Self::solve_leading`].
+    pub fn mahalanobis_leading(&self, rhs: &Vector<N>, size: usize) -> Result<f32, NumericalError> {
+        if size > N {
+            return Err(NumericalError::InvalidDimension);
+        }
+        let mut whitened = Vector::<N>::zeros();
+        for i in (0..size).rev() {
+            check_finite(rhs[i])?;
+            if self.diagonal[i] <= 0.0 {
+                return Err(NumericalError::Singular);
+            }
+            let mut value = rhs[i];
+            for j in i + 1..size {
+                value -= self.upper[(i, j)] * whitened[j];
+            }
+            whitened[i] = value;
+        }
+        let mut sum = 0.0;
+        for i in 0..size {
+            sum += whitened[i] * whitened[i] / self.diagonal[i];
+        }
+        check_finite(sum)?;
+        Ok(sum)
+    }
+
+    /// Refactors `map * P * mapᵀ`, including all cross-covariances.
+    pub fn transform(&self, map: &Matrix<N, N>) -> Result<Self, NumericalError> {
+        for &value in map.as_slice() {
+            check_finite(value)?;
+        }
+        let mut factor = Factor::<N, N>::zero();
+        for i in 0..N {
+            for j in 0..N {
+                let mut value = 0.0;
+                for k in 0..=j {
+                    value += map[(i, k)] * self.upper[(k, j)];
+                }
+                factor[(i, j)] = value * <f32 as Float>::sqrt(self.diagonal[j]);
+            }
+        }
+        Self::from_factor_in_place(&mut factor, N)
+    }
+}
+
+/// A selected observation covariance, compacted in original row order.
+#[derive(Clone, Copy, Debug)]
+pub struct Marginal<const M: usize> {
+    factor: Udu<M>,
+    indices: [usize; M],
+    size: usize,
+}
+
+impl<const M: usize> Marginal<M> {
+    /// Borrows the compacted covariance factor; unused pivots are zero.
+    pub const fn factor(&self) -> &Udu<M> {
+        &self.factor
+    }
+
+    /// Original indices of the selected rows, in compacted order.
+    pub fn indices(&self) -> &[usize] {
+        &self.indices[..self.size]
+    }
+
+    /// Number of selected active rows.
+    pub const fn len(&self) -> usize {
+        self.size
+    }
+
+    /// Whether no active observation rows were selected.
+    pub const fn is_empty(&self) -> bool {
+        self.size == 0
+    }
+}
+
+/// Factors the covariance of selected observation rows sharing common columns.
+///
+/// Only the first `rows` rows and `columns` columns are active. Inactive entries
+/// and unselected rows are not read. A fixed-size local workspace is used;
+/// the source factor is unchanged.
+pub fn marginal<const M: usize, const C: usize>(
+    observation: &Factor<M, C>,
+    rows: usize,
+    columns: usize,
+    selected: &[bool; M],
+) -> Result<Marginal<M>, NumericalError> {
+    if rows > M || columns > C {
+        return Err(NumericalError::InvalidDimension);
+    }
+    let mut scratch = Factor::<M, C>::zero();
+    let mut indices = [0; M];
+    let mut size = 0;
+    for (row, source) in observation.rows().take(rows).enumerate() {
+        if selected[row] {
+            scratch.row_mut(size)[..columns].copy_from_slice(&source[..columns]);
+            indices[size] = row;
+            size += 1;
+        }
+    }
+    let mut result = Marginal {
+        factor: Udu::zero(),
+        indices,
+        size,
+    };
+    Udu::factor_into(&mut scratch, columns, &mut result.factor)?;
+    Ok(result)
+}
+
+/// Numerical result of conditioning errors on a selected set of observations.
+#[derive(Clone, Copy, Debug)]
+pub struct Conditioned<const N: usize, const M: usize> {
+    /// Mean correction in the original error coordinates.
+    pub delta: Vector<N>,
+    /// Posterior covariance, including shared noise and considered coordinates.
+    pub covariance: Udu<N>,
+    /// Gain in original observation order; unselected columns are zero.
+    pub gain: Matrix<N, M>,
+}
+
+impl<const N: usize, const M: usize> Conditioned<N, M> {
+    /// Creates zero-valued caller-owned output storage.
+    pub const fn zero() -> Self {
+        Self {
+            delta: Matrix::from_columns([[0.0; N]]),
+            covariance: Udu::zero(),
+            gain: Matrix::from_columns([[0.0; N]; M]),
+        }
+    }
+}
+
+impl<const N: usize, const M: usize> Default for Conditioned<N, M> {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
+/// Conditions a common error/observation factor on the selected residual rows.
+///
+/// Both factors multiply the same independent unit-variance latent columns.
+/// The posterior factor is `error - gain * observation`, so shared noise is
+/// retained. A `considered` error coordinate has zero gain and mean correction,
+/// while its cross-covariances still follow the actual posterior factor.
+/// Measurement selection and statistical gates belong to the caller.
+///
+/// The active error factor is consumed as scratch; inactive columns are preserved.
+pub fn condition_selected<const N: usize, const M: usize, const C: usize>(
+    error: &mut Factor<N, C>,
+    observation: &Factor<M, C>,
+    residual: &Vector<M>,
+    rows: usize,
+    columns: usize,
+    selected: &[bool; M],
+    considered: &[bool; N],
+) -> Result<Conditioned<N, M>, NumericalError> {
+    let mut result = Conditioned::zero();
+    condition_selected_into(
+        error,
+        observation,
+        residual,
+        rows,
+        columns,
+        selected,
+        considered,
+        &mut result,
+    )?;
+    Ok(result)
+}
+
+/// Conditions directly into existing output storage.
+///
+/// Structural errors and non-finite active inputs are rejected before writes.
+/// Later numerical errors may modify scratch and output; discard or recompute
+/// output after an error. No covariance-sized result temporary is returned.
+#[allow(clippy::too_many_arguments)]
+pub fn condition_selected_into<const N: usize, const M: usize, const C: usize>(
+    error: &mut Factor<N, C>,
+    observation: &Factor<M, C>,
+    residual: &Vector<M>,
+    rows: usize,
+    columns: usize,
+    selected: &[bool; M],
+    considered: &[bool; N],
+    output: &mut Conditioned<N, M>,
+) -> Result<(), NumericalError> {
+    validate_factor(error, N, columns)?;
+    validate_factor(observation, rows, columns)?;
+    for &value in &residual.as_slice()[..rows] {
+        check_finite(value)?;
+    }
+    let selected_covariance = marginal(observation, rows, columns, selected)?;
+    output.gain.as_mut_slice().fill(0.0);
+    if !selected_covariance.is_empty() {
+        for (state_row, source) in error.rows().enumerate() {
+            if considered[state_row] {
+                continue;
+            }
+            let mut rhs = Vector::<M>::zeros();
+            for (row, &original) in selected_covariance.indices().iter().enumerate() {
+                rhs[row] = compensated_dot(&source[..columns], &observation[original][..columns]);
+                check_finite(rhs[row])?;
+            }
+            let solved = selected_covariance
+                .factor()
+                .solve_leading(&rhs, selected_covariance.len())?;
+            for (row, &original) in selected_covariance.indices().iter().enumerate() {
+                output.gain[(state_row, original)] = solved[row];
+            }
+        }
+    }
+    for (i, source) in error.rows_mut().enumerate() {
+        output.delta[i] =
+            compensated_sum((0..rows).map(|row| output.gain[(i, row)] * residual[row]));
+        check_finite(output.delta[i])?;
+        for (column, value) in source[..columns].iter_mut().enumerate() {
+            let mut correction = 0.0;
+            for (row, observation_row) in observation.rows().take(rows).enumerate() {
+                correction += output.gain[(i, row)] * observation_row[column];
+            }
+            *value -= correction;
+        }
+    }
+    Udu::factor_into(error, columns, &mut output.covariance)
+}
+
+/// Rejects a non-finite single-precision numerical value.
+#[inline]
+pub fn check_finite(value: f32) -> Result<(), NumericalError> {
+    if value.is_finite() {
+        Ok(())
+    } else {
+        Err(NumericalError::NonFinite)
+    }
+}
+
+/// Computes a compensated dot product entirely in single precision.
+///
+/// # Panics
+/// Panics if the slices have different lengths. NaN and infinity propagate.
+#[inline]
+pub fn compensated_dot(left: &[f32], right: &[f32]) -> f32 {
+    assert_eq!(left.len(), right.len(), "dot product lengths differ");
+    compensated_sum(left.iter().zip(right).map(|(&a, &b)| a * b))
+}
+
+#[inline]
+fn compensated_sum(terms: impl Iterator<Item = f32>) -> f32 {
+    let mut sum = 0.0;
+    let mut compensation = 0.0;
+    for product in terms {
+        let term = product - compensation;
+        let next = sum + term;
+        compensation = (next - sum) - term;
+        sum = next;
+    }
+    sum
+}
+
+#[inline]
+fn validate_factor<const N: usize, const C: usize>(
+    factor: &Factor<N, C>,
+    rows: usize,
+    columns: usize,
+) -> Result<(), NumericalError> {
+    if rows > N || columns > C {
+        return Err(NumericalError::InvalidDimension);
+    }
+    for row in factor.rows().take(rows) {
+        for &value in &row[..columns] {
+            check_finite(value)?;
+        }
+    }
+    Ok(())
+}
