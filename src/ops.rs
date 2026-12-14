@@ -26,11 +26,11 @@ use core::ops::{
 use crate::index::MatrixIndex;
 use crate::kernels::{matmul, matvec, MatrixScalar, ReductionScalar};
 use crate::num::Zero;
-use crate::view::{Map, MatrixRead, MatrixWrite, StridedMap};
+use crate::view::{Block, BlockMut, Map, MapMut, MatrixRead, MatrixWrite, StridedMap, StridedMapMut};
 use crate::{Matrix, Vector};
 
 #[inline]
-fn column_major_matrix_ref<const M: usize, const N: usize, T>(
+pub(crate) fn column_major_matrix_ref<const M: usize, const N: usize, T>(
     data: &[T],
 ) -> Option<&Matrix<M, N, T>> {
     let required = M.checked_mul(N)?;
@@ -47,7 +47,7 @@ fn column_major_matrix_ref<const M: usize, const N: usize, T>(
 }
 
 #[inline]
-fn strided_column_major_matrix_ref<'a, const M: usize, const N: usize, T>(
+pub(crate) fn strided_column_major_matrix_ref<'a, const M: usize, const N: usize, T>(
     matrix: &'a StridedMap<'_, M, N, T>,
 ) -> Option<&'a Matrix<M, N, T>> {
     if M > 1 && matrix.inner_stride() != 1 {
@@ -157,6 +157,24 @@ pub fn matmul_view_into<const M: usize, const N: usize, const P: usize, T, Lhs, 
     }
 }
 
+/// Selects the optimized owned kernel when the three layouts permit it.
+#[inline]
+pub(crate) fn mul_read_into<const M: usize, const N: usize, const P: usize, T: MatrixScalar>(
+    lhs: &impl MatrixRead<M, N, T>,
+    rhs: &impl MatrixRead<N, P, T>,
+    output: &mut impl MatrixWrite<M, P, T>,
+) {
+    if let (Some(lhs), Some(rhs), Some(output)) = (
+        lhs.as_contiguous_matrix(),
+        rhs.as_contiguous_matrix(),
+        output.as_contiguous_matrix_mut(),
+    ) {
+        matmul(lhs, rhs, output);
+        return;
+    }
+    matmul_view_into(lhs, rhs, output);
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // Optimized mapped-view products
 ////////////////////////////////////////////////////////////////////////////////
@@ -168,12 +186,12 @@ where
     /// Multiplies two contiguous column-major maps using the same optimized
     /// kernel path as owned matrices.
     #[inline]
-    pub fn mul_into<const P: usize>(&self, rhs: &Map<'_, N, P, T>, output: &mut Matrix<M, P, T>) {
-        let lhs = column_major_matrix_ref::<M, N, T>(self.as_slice())
-            .expect("Map storage always matches its compile-time matrix shape");
-        let rhs = column_major_matrix_ref::<N, P, T>(rhs.as_slice())
-            .expect("Map storage always matches its compile-time matrix shape");
-        matmul(lhs, rhs, output);
+    pub fn mul_into<const P: usize>(
+        &self,
+        rhs: &impl MatrixRead<N, P, T>,
+        output: &mut impl MatrixWrite<M, P, T>,
+    ) {
+        mul_read_into(self, rhs, output);
     }
 
     /// Multiplies this contiguous map by an owned matrix using the optimized
@@ -240,17 +258,10 @@ where
     #[inline]
     pub fn mul_into<const P: usize>(
         &self,
-        rhs: &StridedMap<'_, N, P, T>,
-        output: &mut Matrix<M, P, T>,
+        rhs: &impl MatrixRead<N, P, T>,
+        output: &mut impl MatrixWrite<M, P, T>,
     ) {
-        if let (Some(lhs), Some(rhs)) = (
-            strided_column_major_matrix_ref(self),
-            strided_column_major_matrix_ref(rhs),
-        ) {
-            matmul(lhs, rhs, output);
-        } else {
-            matmul_view_into(self, rhs, output);
-        }
+        mul_read_into(self, rhs, output);
     }
 
     /// Multiplies this strided view by an owned matrix. Exact column-major
@@ -590,6 +601,48 @@ impl_op_mul! {  Matrix<M,N,T>, &Matrix<N,P,T> }
 impl_op_mul! { &Matrix<M,N,T>,  Matrix<N,P,T> }
 impl_op_mul! { &Matrix<M,N,T>, &Matrix<N,P,T> }
 
+// Products involving a view borrow its storage; only the resulting matrix is owned.
+macro_rules! impl_view_product {
+    ([$($extra:tt)*] $lhs:ty, $rhs:ty, $left:ty, $right:ty) => {
+        impl<T: MatrixScalar, const M: usize, const N: usize, const P: usize, $($extra)*>
+            Mul<$rhs> for $lhs
+        {
+            type Output = Matrix<M, P, T>;
+
+            #[inline]
+            fn mul(self, rhs: $rhs) -> Self::Output {
+                let lhs: &$left = &self;
+                let rhs: &$right = &rhs;
+                let mut output = Self::Output::zeros();
+                mul_read_into(lhs, rhs, &mut output);
+                output
+            }
+        }
+    };
+}
+
+macro_rules! impl_view_product_refs {
+    ([$($extra:tt)*] $lhs:ty, $rhs:ty) => {
+        impl_view_product!([$($extra)*] $lhs, $rhs, $lhs, $rhs);
+        impl_view_product!([$($extra)*] &$lhs, $rhs, $lhs, $rhs);
+        impl_view_product!([$($extra)*] $lhs, &$rhs, $lhs, $rhs);
+        impl_view_product!([$($extra)*] &$lhs, &$rhs, $lhs, $rhs);
+    };
+}
+
+impl_view_product_refs!([const R: usize, const C: usize, ] Matrix<M, N, T>, Block<'_, R, C, N, P, T>);
+impl_view_product_refs!([const R: usize, const C: usize, ] Block<'_, R, C, M, N, T>, Matrix<N, P, T>);
+impl_view_product_refs!([const R: usize, const C: usize, ] Matrix<M, N, T>, BlockMut<'_, R, C, N, P, T>);
+impl_view_product_refs!([const R: usize, const C: usize, ] BlockMut<'_, R, C, M, N, T>, Matrix<N, P, T>);
+impl_view_product_refs!([] Matrix<M, N, T>, Map<'_, N, P, T>);
+impl_view_product_refs!([] Map<'_, M, N, T>, Matrix<N, P, T>);
+impl_view_product_refs!([] Matrix<M, N, T>, MapMut<'_, N, P, T>);
+impl_view_product_refs!([] MapMut<'_, M, N, T>, Matrix<N, P, T>);
+impl_view_product_refs!([] Matrix<M, N, T>, StridedMap<'_, N, P, T>);
+impl_view_product_refs!([] StridedMap<'_, M, N, T>, Matrix<N, P, T>);
+impl_view_product_refs!([] Matrix<M, N, T>, StridedMapMut<'_, N, P, T>);
+impl_view_product_refs!([] StridedMapMut<'_, M, N, T>, Matrix<N, P, T>);
+
 impl<const M: usize, const N: usize, T> Matrix<M, N, T>
 where
     T: MatrixScalar,
@@ -600,8 +653,12 @@ where
     /// `output` may alias neither input; pass a separate matrix when updating
     /// in place is required.
     #[inline]
-    pub fn mul_into<const P: usize>(&self, rhs: &Matrix<N, P, T>, output: &mut Matrix<M, P, T>) {
-        matmul(self, rhs, output);
+    pub fn mul_into<const P: usize>(
+        &self,
+        rhs: &impl MatrixRead<N, P, T>,
+        output: &mut impl MatrixWrite<M, P, T>,
+    ) {
+        mul_read_into(self, rhs, output);
     }
 
     /// Multiplies this matrix by a contiguous column-major map using the same
