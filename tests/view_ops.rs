@@ -208,3 +208,13 @@ fn unified_products_accept_owned_and_borrowed_storage() {
     assert_eq!(data[2], 99.0);
     assert_eq!(data[5], 88.0);
 }
+
+#[test]
+fn triangular_prefix_product_retains_all_output_columns() {
+    let lhs = matrix![1.0_f32, 2.0; 3.0, 4.0];
+    let upper = matrix![2.0_f32, 1.0, 7.0; 0.0, 3.0, 8.0; 0.0, 0.0, 9.0];
+    let full = matrix![1.0_f32, 2.0, 0.0; 3.0, 4.0, 0.0];
+    let mut actual = Matrix::<2, 3>::zeros();
+    upper.upper_triangular().premul_prefix_into(&lhs, &mut actual);
+    assert_eq!(actual, full * upper);
+}
