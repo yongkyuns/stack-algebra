@@ -26,7 +26,9 @@ use core::ops::{
 use crate::index::MatrixIndex;
 use crate::kernels::{matmul, matvec, MatrixScalar, ReductionScalar};
 use crate::num::Zero;
-use crate::view::{Block, BlockMut, Map, MapMut, MatrixRead, MatrixWrite, StridedMap, StridedMapMut};
+use crate::view::{
+    Block, BlockMut, Map, MapMut, MatrixRead, MatrixWrite, StridedMap, StridedMapMut,
+};
 use crate::{Matrix, Vector};
 
 #[inline]
