@@ -192,7 +192,10 @@ fn unified_products_accept_owned_and_borrowed_storage() {
 
     let mut destination = Matrix::<3, 3>::from_rows([[99.; 3]; 3]);
     lhs.mul_into(&block, &mut destination.block_mut_at::<2, 2, 1, 1>());
-    assert_eq!(destination, matrix![99.0_f32, 99.0, 99.0; 99.0, 19.0, 22.0; 99.0, 43.0, 50.0]);
+    assert_eq!(
+        destination,
+        matrix![99.0_f32, 99.0, 99.0; 99.0, 19.0, 22.0; 99.0, 43.0, 50.0]
+    );
     block.mul_into(&lhs, &mut destination.block_mut_at::<2, 2, 1, 1>());
     assert_eq!(destination.block_at::<2, 2, 1, 1>().to_matrix(), rhs * lhs);
 
