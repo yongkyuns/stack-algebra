@@ -2,8 +2,9 @@
 //!
 //! [`Udu`] represents `P = U D Uᵀ`, with unit-upper `U` and nonnegative `D`.
 //! Rectangular factors are reduced directly in single precision, using two
-//! projection passes and compensated dot products. Zero pivots remain exact;
-//! the algorithms do not add diagonal noise or form a covariance inverse.
+//! projection passes and compensated dot products. Structurally exhausted
+//! directions keep zero pivots; arbitrary dense dependencies are not certified
+//! by an exact-rank algorithm. No diagonal noise or covariance inverse is added.
 //!
 //! [`Factor`] stores each logical row contiguously, so an active row can be
 //! processed without copying a column-major matrix into another workspace.
@@ -474,12 +475,20 @@ impl<const N: usize> Udu<N> {
         result: &mut Self,
     ) -> Result<(), NumericalError> {
         validate_factor(rows, active_rows, columns)?;
-        // A zero latent column contributes no stochastic direction. This exact
-        // bound stops roundoff from creating extra pivots after all available
-        // independent sources have been spanned.
+        // Count the exact source support of each trailing group of rows before
+        // projection changes their entries. A column belongs to every group
+        // ending at or above its last nonzero row. The resulting dimension
+        // bounds prevent overcomplete pivots after a trailing coordinate
+        // support is exhausted. They do not detect every dense dependency.
+        let mut trailing_sources = [0_usize; N];
         let mut source_count = 0;
         for column in 0..columns {
-            if rows.rows().take(active_rows).any(|row| row[column] != 0.0) {
+            if let Some(last) = rows
+                .rows()
+                .take(active_rows)
+                .rposition(|row| row[column] != 0.0)
+            {
+                trailing_sources[last] += 1;
                 if column != source_count {
                     for row in rows.rows_mut().take(active_rows) {
                         row[source_count] = row[column];
@@ -487,6 +496,11 @@ impl<const N: usize> Udu<N> {
                 }
                 source_count += 1;
             }
+        }
+        let mut support = 0;
+        for bound in trailing_sources.iter_mut().take(active_rows).rev() {
+            support += *bound;
+            *bound = support;
         }
         for row in rows.rows_mut().take(active_rows) {
             row[source_count..columns].fill(0.0);
@@ -497,44 +511,88 @@ impl<const N: usize> Udu<N> {
         for i in 0..N {
             result.upper[(i, i)] = 1.0;
         }
+        let mut working_variance = [0.0; N];
+        let mut amplitude_scale = [1.0; N];
         let mut rank = 0;
         for j in (0..active_rows).rev() {
-            if rank == source_count {
-                for row in rows.rows_mut().take(j + 1) {
-                    row[..columns].fill(0.0);
+            // A complete second MGS sweep repairs components reintroduced by
+            // later pivots. Repeating each individual projection twice is not
+            // equivalent. Even structurally null rows need these U corrections.
+            for k in (j + 1..active_rows).rev() {
+                if working_variance[k] == 0.0 {
+                    continue;
                 }
-                break;
+                let (earlier, later) = rows.storage.data.split_at_mut(k);
+                let active = &mut earlier[j][..columns];
+                let pivot = &later[0][..columns];
+                let projection = compensated_dot(active, pivot) / working_variance[k];
+                check_finite(projection)?;
+                if projection != 0.0 {
+                    result.upper[(j, k)] += projection;
+                    check_finite(result.upper[(j, k)])?;
+                    for (value, &base) in active.iter_mut().zip(pivot) {
+                        *value -= projection * base;
+                    }
+                }
             }
-            let (preceding, trailing) = rows.storage.data.split_at_mut(j);
-            let pivot = &trailing[0][..columns];
-            let diagonal = compensated_dot(pivot, pivot);
-            check_finite(diagonal)?;
-            result.diagonal[j] = diagonal;
-            if diagonal == 0.0 {
-                if pivot.iter().any(|&value| value != 0.0) {
-                    return Err(NumericalError::UnrepresentableCovariance);
-                }
+            if rank == trailing_sources[j] {
+                // The lower pivots already span this row's complete source
+                // support. This is an exact structural zero, not a tolerance.
+                rows.row_mut(j)[..columns].fill(0.0);
                 continue;
             }
+            let (preceding, trailing) = rows.storage.data.split_at_mut(j);
+            let pivot = &mut trailing[0][..columns];
+            let mut diagonal = compensated_dot(pivot, pivot);
+            check_finite(diagonal)?;
+            if diagonal == 0.0 && pivot.iter().all(|&value| value == 0.0) {
+                continue;
+            }
+            if !diagonal.is_normal() {
+                // Normalize amplitudes by an exact power of two when squaring
+                // loses relative precision. The working norm stays normal;
+                // the stored covariance may legitimately remain subnormal.
+                let (scale, variance) = normalize_pivot_amplitudes(pivot)?;
+                working_variance[j] = variance;
+                diagonal = (working_variance[j] * scale) * scale;
+                if diagonal == 0.0 {
+                    return Err(NumericalError::UnrepresentableCovariance);
+                }
+                amplitude_scale[j] = scale;
+            } else {
+                working_variance[j] = diagonal;
+            }
+            let pivot: &[f32] = pivot;
+            result.diagonal[j] = diagonal;
             rank += 1;
             let coefficients = &mut result.upper.data[j][..j];
             for (row, coefficient) in preceding.iter_mut().zip(coefficients) {
                 let active = &mut row[..columns];
-                for _ in 0..2 {
-                    let cross = compensated_dot(active, pivot);
-                    // Equal and power-of-two-dependent rows require an exact
-                    // quotient. A rounded reciprocal can invent an extra rank.
-                    let projection = cross / diagonal;
-                    check_finite(projection)?;
-                    if projection == 0.0 {
-                        continue;
-                    }
+                let projection = compensated_dot(active, pivot) / working_variance[j];
+                check_finite(projection)?;
+                if projection != 0.0 {
                     *coefficient += projection;
                     for (value, &base) in active.iter_mut().zip(pivot) {
                         *value -= projection * base;
                     }
                 }
                 check_finite(*coefficient)?;
+            }
+        }
+        for j in 0..active_rows {
+            if amplitude_scale[j] != 1.0 {
+                // Preserve upper square-root amplitudes when D's subnormal
+                // quantization is material. Dividing by the original amplitude
+                // instead would amplify that rounding into large variances.
+                let conversion = <f32 as Float>::sqrt(working_variance[j])
+                    / <f32 as Float>::sqrt(result.diagonal[j]);
+                for i in 0..j {
+                    result.upper[(i, j)] *= conversion;
+                    check_finite(result.upper[(i, j)])?;
+                }
+                for value in &mut rows.row_mut(j)[..columns] {
+                    *value *= amplitude_scale[j];
+                }
             }
         }
         Ok(())
@@ -922,6 +980,11 @@ impl<const N: usize, const M: usize> Default for Conditioned<N, M> {
 /// while its cross-covariances still follow the actual posterior factor.
 /// Measurement selection and statistical gates belong to the caller.
 ///
+/// Selected observation rows must have full row rank. Zero pivots, exhausted
+/// source support and exact proportional pairs return [`NumericalError::Singular`].
+/// These checks are not a general rank certificate for dense combinations of
+/// three or more rows. Noiseless independent observations remain supported.
+///
 /// The active error factor is consumed as scratch; inactive columns are preserved.
 pub fn condition_selected<const N: usize, const M: usize, const C: usize>(
     error: &mut Factor<N, C>,
@@ -983,6 +1046,9 @@ pub fn condition_selected_into<const N: usize, const M: usize, const C: usize>(
 /// selection must precede this operation. Set `G` to `M` to retain the gain in
 /// original row order, or to zero when that matrix is not needed.
 ///
+/// The full-row-rank requirement and singularity checks are the same as for
+/// [`condition_selected`].
+///
 /// `transform` receives the mean correction, posterior error factor, and active
 /// column count before its single final UDU compression. It may apply a change
 /// of error coordinates without an intermediate factorization. With no change,
@@ -1040,22 +1106,33 @@ pub fn condition_selected_in_place_into<
             continue;
         }
         let (remaining, current) = observation.storage.data.split_at_mut(row);
-        let pivot = &current[0][..columns];
-        let variance = compensated_dot(pivot, pivot);
+        let pivot = &mut current[0][..columns];
+        let mut variance = compensated_dot(pivot, pivot);
         check_finite(variance)?;
-        if variance <= 0.0 {
-            if pivot.iter().any(|&value| value != 0.0) {
-                return Err(NumericalError::UnrepresentableCovariance);
-            }
+        if variance == 0.0 && pivot.iter().all(|&value| value == 0.0) {
             return Err(NumericalError::Singular);
         }
+        let scale = if variance.is_normal() {
+            1.0
+        } else {
+            let (scale, normalized_variance) = normalize_pivot_amplitudes(pivot)?;
+            variance = normalized_variance;
+            scale
+        };
         for (state, source) in error.rows_mut().enumerate() {
             if considered[state] {
                 continue;
             }
             let active = &mut source[..columns];
             let cross = compensated_dot(active, pivot);
-            let scalar_gain = cross / variance;
+            let projection = cross / variance;
+            // Factors use the normalized pivot; means and reported gains use
+            // the original observation units. No stored-D normalization enters.
+            let scalar_gain = if scale == 1.0 {
+                projection
+            } else {
+                projection / scale
+            };
             check_finite(scalar_gain)?;
             output.delta[state] += scalar_gain * residual[row];
             if G != 0 {
@@ -1063,9 +1140,9 @@ pub fn condition_selected_in_place_into<
                     output.gain[(state, original)] += scalar_gain * combinations[row][original];
                 }
             }
-            if scalar_gain != 0.0 {
-                for (value, &base) in active.iter_mut().zip(pivot) {
-                    *value -= scalar_gain * base;
+            if projection != 0.0 {
+                for (value, &base) in active.iter_mut().zip(pivot.iter()) {
+                    *value -= projection * base;
                 }
             }
         }
@@ -1074,6 +1151,12 @@ pub fn condition_selected_in_place_into<
                 continue;
             }
             let active = &mut source[..columns];
+            // A rounded projection of exactly dependent rows can leave a
+            // positive residual norm and falsely condition another direction.
+            // Certify this pair exactly before overwriting its source entries.
+            if exactly_dependent_rows(active, pivot) {
+                return Err(NumericalError::Singular);
+            }
             let mut total = 0.0;
             for _ in 0..2 {
                 let cross = compensated_dot(active, pivot);
@@ -1081,16 +1164,23 @@ pub fn condition_selected_in_place_into<
                 check_finite(projection)?;
                 total += projection;
                 if projection != 0.0 {
-                    for (value, &base) in active.iter_mut().zip(pivot) {
+                    for (value, &base) in active.iter_mut().zip(pivot.iter()) {
                         *value -= projection * base;
                     }
                 }
             }
+            let total = if scale == 1.0 { total } else { total / scale };
+            check_finite(total)?;
             residual[other] -= total * residual[row];
             if G != 0 {
                 for original in 0..rows {
                     combinations[other][original] -= total * combinations[row][original];
                 }
+            }
+        }
+        if scale != 1.0 {
+            for value in pivot {
+                *value *= scale;
             }
         }
     }
@@ -1099,6 +1189,73 @@ pub fn condition_selected_in_place_into<
     }
     transform(&output.delta, error, columns)?;
     Udu::factor_into(error, columns, &mut output.covariance)
+}
+
+// Called only for a finite, nonzero row whose direct squared norm is
+// subnormal or underflows. Exact power-of-two amplitude normalization makes
+// its working norm normal without rounding away any original component.
+fn normalize_pivot_amplitudes(pivot: &mut [f32]) -> Result<(f32, f32), NumericalError> {
+    let largest = pivot.iter().fold(0.0_f32, |a, x| a.max(x.abs()));
+    let scale = f32::from_bits(largest.to_bits() & 0x7f80_0000).max(f32::MIN_POSITIVE);
+    for value in pivot.iter_mut() {
+        *value /= scale;
+    }
+    let variance = compensated_dot(pivot, pivot);
+    check_finite(variance)?;
+    Ok((scale, variance))
+}
+
+// Exact equality of products of finite binary32 values. Each integer
+// significand has at most 24 bits, so their product fits in u64. Removing powers
+// of two gives a canonical key without floating overflow or underflow.
+fn finite_product_key(a: f32, b: f32) -> (u64, i32, u32) {
+    fn parts(value: f32) -> (u32, i32) {
+        let bits = value.to_bits();
+        let exponent = ((bits >> 23) & 0xff) as i32;
+        let significand = (bits & 0x7f_ffff) | if exponent == 0 { 0 } else { 1 << 23 };
+        (significand, exponent.max(1) - 150)
+    }
+    let (am, ae) = parts(a);
+    let (bm, be) = parts(b);
+    let product = u64::from(am) * u64::from(bm);
+    if product == 0 {
+        return (0, 0, 0);
+    }
+    let shift = product.trailing_zeros();
+    (
+        product >> shift,
+        ae + be + shift as i32,
+        (a.to_bits() ^ b.to_bits()) & 0x8000_0000,
+    )
+}
+
+// Inputs have already been checked for finiteness and equal active length.
+// This certifies pair dependence only; it is not a general rank test.
+fn exactly_dependent_rows(a: &[f32], b: &[f32]) -> bool {
+    debug_assert_eq!(a.len(), b.len());
+    let zero = |value: f32| value.to_bits() & 0x7fff_ffff == 0;
+    let Some(anchor) = b.iter().position(|&value| !zero(value)) else {
+        return true;
+    };
+    let (ap, bp) = (a[anchor], b[anchor]);
+    if zero(ap) {
+        return a.iter().all(|&value| zero(value));
+    }
+    let normal_anchor = ap.is_normal() && bp.is_normal();
+    a.iter().zip(b).enumerate().all(|(column, (&ai, &bi))| {
+        if column == anchor {
+            return true;
+        }
+        if zero(ai) || zero(bi) {
+            return zero(ai) && zero(bi);
+        }
+        // Cheaply reject unequal ordinary products. Integer keys certify all
+        // survivors, including rounded equal products and subnormal operands.
+        if normal_anchor && ai.is_normal() && bi.is_normal() && ai * bp != bi * ap {
+            return false;
+        }
+        finite_product_key(ai, bp) == finite_product_key(bi, ap)
+    })
 }
 
 /// Rejects a non-finite single-precision numerical value.

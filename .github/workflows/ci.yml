@@ -115,7 +115,12 @@ jobs:
       - name: Test robotics and covariance with the standard library
         run: >-
           cargo test --no-default-features --features std,robotics --lib
-          --test robotics --test covariance --test components --test no_std_scalar
+          --test robotics --test covariance --test sequential_covariance
+          --test trailing_support --test components --test no_std_scalar
+      - name: Check covariance regressions in optimized single precision
+        run: >-
+          cargo test --release --no-default-features
+          --test covariance --test sequential_covariance --test trailing_support
       - run: cargo test --no-default-features --features robotics --doc
       - run: cargo check --lib --no-default-features --features robotics --target thumbv6m-none-eabi
       - run: cargo check --lib --no-default-features --features robotics --target thumbv7em-none-eabihf
