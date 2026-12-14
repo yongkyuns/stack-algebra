@@ -92,9 +92,17 @@ This distinction is intentional: the current optimized kernels assume the exact
 owned `Matrix` layout. A future leading-dimension kernel should be added only
 with benchmark evidence rather than by silently materializing a temporary.
 
-The free `matmul_view_into` and `matvec_view_into` functions remain the fully
-generic `MatrixRead` interface. Use the direct `Map`/`StridedMap` methods when
-the concrete mapped type is known and optimized routing matters.
+Use `a * b` for ordinary owned/view products and `a.mul_into(&b, &mut out)`
+for explicit destination storage, including writable blocks. Import
+`MatrixRead` for products with a block on the left. Contiguous matrices/maps
+with an owned output use the optimized kernel; other layouts use direct
+view reads/writes without repacking. The free view functions remain available
+for callers with scalar types that only implement basic arithmetic.
+
+`MatrixWrite::left_mul_in_place` and `right_mul_in_place` apply square
+transforms to an existing view, preserving one original column or row at a time.
+They avoid a full intermediate matrix; the source transform must not alias
+the writable destination.
 
 ## Benchmarking
 
