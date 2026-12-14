@@ -148,6 +148,7 @@ pub use vectrix_macro as proc_macro;
 /// ```
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[must_use]
 pub struct Matrix<const M: usize, const N: usize, T = f32> {
     data: [[T; M]; N],
 }
@@ -237,6 +238,68 @@ impl<const M: usize, const N: usize, T> Matrix<M, N, T> {
         Row::new_mut(&mut self.as_mut_slice()[offset..])
     }
 
+    /// Borrows a row selected at compile time, without a runtime bounds check.
+    ///
+    /// Rows are strided views of the existing column-major storage. An
+    /// in-bounds row of a zero-column matrix is an empty view.
+    ///
+    /// ```
+    /// use stack_algebra::mat;
+    /// let matrix = mat![1, 2, 3; 4, 5, 6];
+    /// assert_eq!(matrix.row_at::<1>(), &[4, 5, 6]);
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    /// let matrix = Matrix::<2, 3>::zeros();
+    /// let _ = matrix.row_at::<2>();
+    /// ```
+    ///
+    /// A strided row also needs a representable flattened storage length:
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    /// let matrix = Matrix::<{ usize::MAX }, 2, ()>::from_columns([[(); usize::MAX]; 2]);
+    /// let _ = matrix.row_at::<0>();
+    /// ```
+    #[inline]
+    pub fn row_at<const ROW: usize>(&self) -> &Row<M, N, T> {
+        const {
+            assert!(ROW < M, "row is outside the matrix");
+            assert!(
+                M.checked_mul(N).is_some(),
+                "row storage length overflows usize"
+            );
+        }
+        let offset = if N == 0 { 0 } else { ROW };
+        // SAFETY: The const assertions establish a representable flattened
+        // length and an in-bounds row. With no columns the suffix starts at
+        // zero; otherwise ROW < M <= M * N. Row keeps the same shared borrow.
+        Row::new(unsafe { self.as_slice().get_unchecked(offset..) })
+    }
+
+    /// Mutably borrows a row selected at compile time.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    /// let mut matrix = Matrix::<0, 3>::zeros();
+    /// let _ = matrix.row_mut_at::<0>();
+    /// ```
+    #[inline]
+    pub fn row_mut_at<const ROW: usize>(&mut self) -> &mut Row<M, N, T> {
+        const {
+            assert!(ROW < M, "row is outside the matrix");
+            assert!(
+                M.checked_mul(N).is_some(),
+                "row storage length overflows usize"
+            );
+        }
+        let offset = if N == 0 { 0 } else { ROW };
+        // SAFETY: The range proof is the same as row_at. The exclusive matrix
+        // borrow covers the suffix and is retained by the mutable row view.
+        Row::new_mut(unsafe { self.as_mut_slice().get_unchecked_mut(offset..) })
+    }
+
     /// Returns a reference to the `i`-th column of this matrix.
     ///
     /// A column is contiguous and can be passed to APIs that consume a slice.
@@ -249,6 +312,39 @@ impl<const M: usize, const N: usize, T> Matrix<M, N, T> {
     #[inline]
     pub fn column_mut(&mut self, i: usize) -> &mut Column<M, N, T> {
         Column::new_mut(&mut self.data[i])
+    }
+
+    /// Borrows a column selected at compile time, without a runtime bounds check.
+    ///
+    /// Columns borrow contiguous storage, including an empty column when the
+    /// matrix has zero rows.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    /// let matrix = Matrix::<2, 3>::zeros();
+    /// let _ = matrix.column_at::<3>();
+    /// ```
+    #[inline]
+    pub fn column_at<const COL: usize>(&self) -> &Column<M, N, T> {
+        const { assert!(COL < N, "column is outside the matrix") };
+        // SAFETY: COL is a valid column by the const assertion. Its array is
+        // initialized and the resulting view keeps the shared matrix borrow.
+        Column::new(unsafe { self.data.get_unchecked(COL) })
+    }
+
+    /// Mutably borrows a column selected at compile time.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    /// let mut matrix = Matrix::<2, 0>::zeros();
+    /// let _ = matrix.column_mut_at::<0>();
+    /// ```
+    #[inline]
+    pub fn column_mut_at<const COL: usize>(&mut self) -> &mut Column<M, N, T> {
+        const { assert!(COL < N, "column is outside the matrix") };
+        // SAFETY: COL is in bounds, and the mutable view retains exclusive
+        // access to its initialized column through the matrix borrow.
+        Column::new_mut(unsafe { self.data.get_unchecked_mut(COL) })
     }
 
     /// Returns a fixed-size block view, or `None` when it exceeds the matrix.

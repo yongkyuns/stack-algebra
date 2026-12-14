@@ -35,6 +35,7 @@ fn mapped_views_preserve_buffer_boundaries_and_mutation() {
     let mapped = Map::<2, 3, _>::from_slice(&storage).unwrap();
     assert_eq!(mapped.as_slice(), &storage[..6]);
     assert_eq!(mapped[(1, 2)], 6);
+    assert_eq!(mapped.at::<1, 2>(), &6);
     assert_eq!(mapped.get(2, 0), None);
     assert_eq!(mapped.get(0, 3), None);
     assert!(matches!(
@@ -50,11 +51,12 @@ fn mapped_views_preserve_buffer_boundaries_and_mutation() {
         let mut mapped = MapMut::<2, 3, _>::from_slice(&mut mutable_storage).unwrap();
         *mapped.get_mut(1, 1).unwrap() = 50;
         mapped[(0, 2)] = 30;
+        *mapped.at_mut::<0, 0>() = 10;
 
         let read_only = mapped.as_map();
-        assert_eq!(read_only.to_matrix(), matrix![1, 2, 30; 4, 50, 6]);
+        assert_eq!(read_only.to_matrix(), matrix![10, 2, 30; 4, 50, 6]);
     }
-    assert_eq!(mutable_storage, [1, 4, 2, 50, 30, 6, 99]);
+    assert_eq!(mutable_storage, [10, 4, 2, 50, 30, 6, 99]);
 
     let mut too_short = [0_i32; 5];
     assert!(matches!(
@@ -83,6 +85,7 @@ fn strided_mapped_views_validate_layout_and_reborrow_safely() {
     let storage = [1, 2, 3, 99, 4, 5, 6, 88];
     let mapped = StridedMap::<2, 3, _>::from_slice(&storage, 4, 1).unwrap();
     assert_eq!(mapped.to_matrix(), matrix![1, 2, 3; 4, 5, 6]);
+    assert_eq!(mapped.at::<1, 2>(), &6);
     assert_eq!(mapped.as_slice(), &storage[..7]);
     assert_eq!(mapped.get(2, 0), None);
     assert_eq!(mapped.get(0, 3), None);
@@ -92,11 +95,12 @@ fn strided_mapped_views_validate_layout_and_reborrow_safely() {
         let mut mapped = StridedMapMut::<2, 3, _>::from_slice(&mut mutable_storage, 4, 1).unwrap();
         *mapped.get_mut(1, 2).unwrap() = 60;
         mapped[(0, 1)] = 20;
+        *mapped.at_mut::<0, 0>() = 10;
 
         let read_only = mapped.as_map();
-        assert_eq!(read_only.to_matrix(), matrix![1, 20, 3; 4, 5, 60]);
+        assert_eq!(read_only.to_matrix(), matrix![10, 20, 3; 4, 5, 60]);
     }
-    assert_eq!(mutable_storage, [1, 20, 3, 99, 4, 5, 60, 88]);
+    assert_eq!(mutable_storage, [10, 20, 3, 99, 4, 5, 60, 88]);
 
     assert!(matches!(
         StridedMap::<2, 3, _>::from_slice(&storage[..6], 4, 1),

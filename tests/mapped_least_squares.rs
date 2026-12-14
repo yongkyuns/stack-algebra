@@ -144,7 +144,7 @@ fn map_borrows_caller_storage_and_fit_preserves_inputs() {
     let original_observations = observations;
     let design = Map::<SAMPLE_COUNT, 3, f64>::from_slice(&storage).unwrap();
     assert!(core::ptr::eq(design.as_slice().as_ptr(), storage.as_ptr()));
-    fit_quadratic(&design, &observations).unwrap();
+    let _ = fit_quadratic(&design, &observations).unwrap();
     assert_eq!(storage, original);
     assert_eq!(observations, original_observations);
 }

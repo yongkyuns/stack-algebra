@@ -49,7 +49,7 @@ fn prediction_matches_hand_computed_nonunit_time_step() {
 fn scalar_update_matches_hand_computed_correlated_prior() {
     let mut state = Matrix::<2, 1, f32>::from_rows([[2.0], [1.0]]);
     let mut covariance = Matrix::<2, 2, f32>::from_rows([[4.0, 2.0], [2.0, 3.0]]);
-    update_position(&mut state, &mut covariance, 3.0, 1.0);
+    let _ = update_position(&mut state, &mut covariance, 3.0, 1.0);
 
     // Innovation = 1, S = 5, K = [0.8, 0.4]^T. Velocity changes through P_vp.
     assert_close(state[(0, 0)], 2.8, 5.0e-7);
@@ -67,7 +67,7 @@ fn zero_innovation_preserves_state_but_reduces_uncertainty() {
     let mut state = Matrix::<2, 1, f32>::from_rows([[2.0], [-1.0]]);
     let original = state;
     let mut covariance = Matrix::<2, 2, f32>::from_rows([[4.0, 2.0], [2.0, 3.0]]);
-    update_position(&mut state, &mut covariance, 2.0, 1.0);
+    let _ = update_position(&mut state, &mut covariance, 2.0, 1.0);
 
     assert_eq!(state, original);
     assert_close(covariance[(0, 0)], 0.8, 5.0e-7);
@@ -102,7 +102,7 @@ fn sample_sequence_matches_independent_reference_at_every_step() {
 
     for position in MEASUREMENTS {
         predict(&mut state, &mut covariance, DT, ACCELERATION_VARIANCE);
-        update_position(&mut state, &mut covariance, position, MEASUREMENT_VARIANCE);
+        let _ = update_position(&mut state, &mut covariance, position, MEASUREMENT_VARIANCE);
         reference_step(
             &mut reference_state,
             &mut reference_covariance,
@@ -126,7 +126,7 @@ fn repeated_updates_remain_finite_symmetric_and_track_constant_velocity() {
         let position = step as f32 * DT;
         predict(&mut state, &mut covariance, DT, ACCELERATION_VARIANCE);
         assert_covariance(&covariance);
-        update_position(&mut state, &mut covariance, position, MEASUREMENT_VARIANCE);
+        let _ = update_position(&mut state, &mut covariance, position, MEASUREMENT_VARIANCE);
         assert!(state.as_slice().iter().all(|value| value.is_finite()));
         assert_covariance(&covariance);
     }

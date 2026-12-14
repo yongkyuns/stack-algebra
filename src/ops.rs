@@ -15,6 +15,7 @@
 //! let mut product = Matrix::<2, 2, f32>::zeros();
 //! lhs.mul_into(&rhs, &mut product);
 //! assert_eq!(product, matrix![4.0, 4.0; 10.0, 8.0]);
+//! assert_eq!(0.5 * &product, matrix![2.0, 2.0; 5.0, 4.0]);
 //! ```
 
 use core::ops::{
@@ -416,6 +417,33 @@ impl_op_scalar! { Sub, sub }
 impl_op_scalar! { Mul, mul }
 impl_op_scalar! { Div, div }
 impl_op_scalar! { Rem, rem }
+
+// Primitive scalars on the left use the same element-wise kernels. Separate
+// primitive implementations satisfy Rust's orphan rules without restricting
+// the generic matrix-on-the-left operators.
+macro_rules! impl_scalar_matrix_mul {
+    ($scalar:ty) => {
+        impl<const M: usize, const N: usize> Mul<Matrix<M, N, $scalar>> for $scalar {
+            type Output = Matrix<M, N, $scalar>;
+
+            #[inline]
+            fn mul(self, rhs: Matrix<M, N, $scalar>) -> Self::Output {
+                rhs * self
+            }
+        }
+
+        impl<const M: usize, const N: usize> Mul<&Matrix<M, N, $scalar>> for $scalar {
+            type Output = Matrix<M, N, $scalar>;
+
+            #[inline]
+            fn mul(self, rhs: &Matrix<M, N, $scalar>) -> Self::Output {
+                rhs * self
+            }
+        }
+    };
+}
+impl_scalar_matrix_mul!(f32);
+impl_scalar_matrix_mul!(f64);
 
 ////////////////////////////////////////////////////////////////////////////////
 // Matrix += T

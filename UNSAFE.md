@@ -44,11 +44,44 @@ dimensions. The unchecked access that follows is therefore always within the
 initialized array, and its lifetime and mutability follow the matrix borrow.
 There is no runtime bounds branch in these constant-coordinate paths.
 
+`row_at`, `row_mut_at`, `column_at`, and `column_mut_at` use the same const
+coordinate checks before borrowing existing row or column storage. Rows keep
+the existing strided representation and also require the flattened element
+count to fit `usize`, including for zero-sized scalars. In-bounds rows with
+zero columns and columns with zero rows remain valid empty views.
+The returned `Row` and `Column` also provide const local `at` / `at_mut`.
+Their crate-private constructors receive the complete validated matrix row
+suffix or column array, so the compile-time local dimension proves each
+unchecked strided element access. Safe callers cannot shorten or replace
+the unsized views' metadata through their `Stride` dereference.
+
+`Vector::segment_at::<LEN, START>` and `segment_mut_at` check
+`START <= M && LEN <= M - START` at compile time, avoiding overflowing range
+arithmetic. They return a reference to `Vector<LEN, T>` over the selected
+contiguous elements. The vector's single `repr(C)` array field preserves size,
+alignment and initialized element layout. This includes over-aligned and
+zero-sized scalars and aligned one-past pointers for empty end segments. The
+reference retains the source borrow; the segment adds no offset/length fields
+and neither copies nor drops values.
+
+Built-in `Block`, `Map`, and `StridedMap` views and their mutable counterparts
+provide `at` / `at_mut` for const local coordinates. Their private fields cannot
+be changed by safe callers. Constructors validate the entire backing range,
+including arithmetic overflow, before these methods use unchecked access.
+Const local bounds then prove the selected physical offset is valid without
+repeating dynamic checks. Overlapping strided coordinates do not permit
+aliased mutable references: each `at_mut` exclusively borrows the whole view.
+The open `MatrixRead` trait and its safe dynamic access contract are unchanged.
+
 `tests/components.rs` checks shared element addresses, mutable updates,
 quaternion/vector component order, layout, non-`Copy` drop behavior, constant
 coordinate access, and aligned zero-sized values. It is suitable for the same
 Miri suite as matrix storage. Rustdoc compile-fail cases cover invalid constant
-coordinates and unavailable component names.
+coordinates and unavailable component names. These tests also cover const
+row/column/view access, segment reference identity, empty segments and rows,
+non-`Copy` segment drop behavior, mapped padding and overlapping strides.
+Additional compile-fail cases reject invalid segment extents, overflow-prone
+ranges and strided row lengths that cannot be represented.
 
 ### Dense matrix initialization
 

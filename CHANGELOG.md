@@ -10,6 +10,14 @@ Rust 1.87 remains the minimum supported version.
 
 ### Added
 
+- Constant element access on blocks, maps, strided maps, and row/column views;
+  constant row/column selection; and borrowed `segment_at::<LEN, START>()` /
+  `segment_mut_at` vector views. Invalid fixed coordinates fail at compile time.
+- Frame-preserving scalar casts, framed vector/point assignment operators, and
+  `f32`/`f64` left multiplication for owned and borrowed matrices and vectors.
+- `Marginal::solve` and `mahalanobis_squared` retain their validated active size;
+  full-capacity UDU construction and constant-offset factor square-root copying.
+- Compiler warnings for discarded mathematical values through `#[must_use]`.
 - Named vector components (`.x`, `.y`, `.z`, `.w`) borrow the existing inline
   storage. `at::<ROW, COL>()`, `at_mut`, and constant-offset block methods reject
   invalid coordinates at compile time. Dynamic indices remain checked.
@@ -27,6 +35,10 @@ Rust 1.87 remains the minimum supported version.
 
 ### Changed
 
+- The active-covariance methods `Udu::solve_leading` and
+  `mahalanobis_leading` are deprecated. Call the corresponding `Marginal` methods
+  with entries compacted into `indices()` order. Full `Udu::solve` and the
+  semidefinite-support distance remain available.
 - Geometry exports (`Quaternion`, `RotationMatrix`, `AngleAxis`, `Isometry`,
   `AffineTransform`) now require `features = ["robotics"]`. The feature adds no
   dependencies and remains compatible with `no_std`.

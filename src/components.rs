@@ -2,7 +2,7 @@
 
 use core::ops::{Deref, DerefMut};
 
-use crate::Matrix;
+use crate::{Matrix, Vector};
 
 macro_rules! components {
     ($(#[$meta:meta])* $name:ident, $n:literal, $($field:ident),+ $(,)?) => {
@@ -186,5 +186,86 @@ impl<const M: usize, const N: usize, T> Matrix<M, N, T> {
         // bounds. The exclusive matrix borrow covers the selected element
         // and prevents any simultaneous use of its storage through self.
         unsafe { self.data.get_unchecked_mut(C).get_unchecked_mut(R) }
+    }
+}
+
+impl<const M: usize, T> Vector<M, T> {
+    /// Borrows a contiguous segment whose length and start are checked at compile time.
+    ///
+    /// The result is a fixed-size vector reference into the original storage:
+    /// no elements are copied and no length or offset is stored in the view.
+    /// Empty segments are allowed, including one at the end of the vector.
+    ///
+    /// ```
+    /// use stack_algebra::vector;
+    /// let state = vector![10; 11; 12; 20; 21; 22];
+    /// let velocity = state.segment_at::<3, 3>();
+    /// assert_eq!((velocity.x, velocity.y, velocity.z), (20, 21, 22));
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Vector;
+    /// let value = Vector::<6>::zeros();
+    /// let _ = value.segment_at::<3, 4>();
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Vector;
+    /// let value = Vector::<3>::zeros();
+    /// let _ = value.segment_at::<0, { usize::MAX }>();
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Vector;
+    /// let value = Vector::<3, ()>::from_array([(); 3]);
+    /// let _ = value.segment_at::<{ usize::MAX }, 1>();
+    /// ```
+    #[inline]
+    pub fn segment_at<const LEN: usize, const START: usize>(&self) -> &Vector<LEN, T> {
+        const {
+            assert!(
+                START <= M && LEN <= M - START,
+                "segment is outside the vector"
+            );
+        }
+        // SAFETY: The const range check proves LEN initialized elements remain
+        // after START, including an aligned one-past pointer for an empty
+        // segment. Vector<LEN, T> is repr(C) over [[T; LEN]; 1], so it has the
+        // array's layout and alignment even for over-aligned or zero-sized T.
+        // The reference borrows the existing elements without moving them.
+        unsafe { &*self.data[0].as_ptr().add(START).cast::<Vector<LEN, T>>() }
+    }
+
+    /// Mutably borrows a contiguous segment checked at compile time.
+    ///
+    /// ```
+    /// use stack_algebra::vector;
+    /// let mut state = vector![10; 11; 12; 20; 21; 22];
+    /// state.segment_mut_at::<3, 3>().y = 42;
+    /// assert_eq!(state[4], 42);
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Vector;
+    /// let mut value = Vector::<0>::zeros();
+    /// let _ = value.segment_mut_at::<1, 0>();
+    /// ```
+    #[inline]
+    pub fn segment_mut_at<const LEN: usize, const START: usize>(&mut self) -> &mut Vector<LEN, T> {
+        const {
+            assert!(
+                START <= M && LEN <= M - START,
+                "segment is outside the vector"
+            );
+        }
+        // SAFETY: The range and layout proof is the same as segment_at. The
+        // exclusive source borrow covers every selected element and is kept
+        // for the returned reference's lifetime; no ownership is transferred.
+        unsafe {
+            &mut *self.data[0]
+                .as_mut_ptr()
+                .add(START)
+                .cast::<Vector<LEN, T>>()
+        }
     }
 }
