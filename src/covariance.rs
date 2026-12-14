@@ -1123,6 +1123,66 @@ pub fn condition_selected_in_place_into<
         }
         let (remaining, current) = observation.storage.data.split_at_mut(row);
         let pivot = &mut current[0][..columns];
+        let innovation = ScalarInnovation::prepare(pivot, residual[row])?;
+        for (state, source) in error.rows_mut().enumerate() {
+            if considered[state] {
+                continue;
+            }
+            let scalar_gain = innovation.update_row(pivot, &mut source[..columns])?;
+            output.delta[state] += scalar_gain * residual[row];
+            if G != 0 {
+                for original in 0..rows {
+                    output.gain[(state, original)] += scalar_gain * combinations[row][original];
+                }
+            }
+        }
+        for (other, source) in remaining.iter_mut().enumerate() {
+            if !selected[other] {
+                continue;
+            }
+            let total = innovation.project_row(pivot, &mut source[..columns])?;
+            residual[other] -= total * residual[row];
+            if G != 0 {
+                for original in 0..rows {
+                    combinations[other][original] -= total * combinations[row][original];
+                }
+            }
+        }
+        let scale = innovation.scale;
+        if scale != 1.0 {
+            for value in pivot {
+                *value *= scale;
+            }
+        }
+    }
+    for &value in output.delta.as_slice().iter().chain(output.gain.as_slice()) {
+        check_finite(value)?;
+    }
+    transform(&output.delta, error, columns)?;
+    Udu::factor_into(error, columns, &mut output.covariance)
+}
+
+/// Prepared scalar innovation in the independent source coordinates of a
+/// common-noise factor. The caller retains the prepared source row and this
+/// small record until all later correlated observations have been projected.
+///
+/// A physical observation block may be gated first, then consumed one scalar
+/// at a time without assembling a combined observation matrix. Keep the same
+/// source-column order and apply prior innovations in their original order.
+#[derive(Clone, Copy, Debug)]
+#[must_use]
+pub struct ScalarInnovation {
+    variance: f32,
+    scale: f32,
+    residual: f32,
+}
+
+impl ScalarInnovation {
+    /// Prepares one finite nonzero source row and its residual. Very small
+    /// pivots are scaled in place by an exact power of two. The prepared row
+    /// must remain unchanged while this innovation is used.
+    pub fn prepare(pivot: &mut [f32], residual: f32) -> Result<Self, NumericalError> {
+        check_finite(residual)?;
         let mut variance = compensated_dot(pivot, pivot);
         check_finite(variance)?;
         if variance == 0.0 && pivot.iter().all(|&value| value == 0.0) {
@@ -1135,76 +1195,98 @@ pub fn condition_selected_in_place_into<
             variance = normalized_variance;
             scale
         };
-        for (state, source) in error.rows_mut().enumerate() {
-            if considered[state] {
-                continue;
+        Ok(Self {
+            variance,
+            scale,
+            residual,
+        })
+    }
+
+    // Apply one scalar gain to an error source row. Considered coordinates
+    // never call this method; their source amplitudes remain unchanged.
+    #[inline]
+    fn update_row(self, pivot: &[f32], active: &mut [f32]) -> Result<f32, NumericalError> {
+        let projection = compensated_dot(active, pivot) / self.variance;
+        let gain = if self.scale == 1.0 {
+            projection
+        } else {
+            projection / self.scale
+        };
+        check_finite(gain)?;
+        if projection != 0.0 {
+            for (value, &base) in active.iter_mut().zip(pivot.iter()) {
+                *value -= projection * base;
             }
-            let active = &mut source[..columns];
-            let cross = compensated_dot(active, pivot);
-            let projection = cross / variance;
-            // Factors use the normalized pivot; means and reported gains use
-            // the original observation units. No stored-D normalization enters.
-            let scalar_gain = if scale == 1.0 {
-                projection
-            } else {
-                projection / scale
-            };
-            check_finite(scalar_gain)?;
-            output.delta[state] += scalar_gain * residual[row];
-            if G != 0 {
-                for original in 0..rows {
-                    output.gain[(state, original)] += scalar_gain * combinations[row][original];
-                }
-            }
+        }
+        Ok(gain)
+    }
+
+    // Remove this innovation direction from a later observation. Twice
+    // reorthogonalize just as in the full-factor scalar conditioner.
+    #[inline]
+    fn project_row(self, pivot: &[f32], active: &mut [f32]) -> Result<f32, NumericalError> {
+        if exactly_dependent_rows(active, pivot) {
+            return Err(NumericalError::Singular);
+        }
+        let mut total = 0.0;
+        for _ in 0..2 {
+            let projection = compensated_dot(active, pivot) / self.variance;
+            check_finite(projection)?;
+            total += projection;
             if projection != 0.0 {
                 for (value, &base) in active.iter_mut().zip(pivot.iter()) {
                     *value -= projection * base;
                 }
             }
         }
-        for (other, source) in remaining.iter_mut().enumerate() {
-            if !selected[other] {
-                continue;
-            }
-            let active = &mut source[..columns];
-            // A rounded projection of exactly dependent rows can leave a
-            // positive residual norm and falsely condition another direction.
-            // Certify this pair exactly before overwriting its source entries.
-            if exactly_dependent_rows(active, pivot) {
-                return Err(NumericalError::Singular);
-            }
-            let mut total = 0.0;
-            for _ in 0..2 {
-                let cross = compensated_dot(active, pivot);
-                let projection = cross / variance;
-                check_finite(projection)?;
-                total += projection;
-                if projection != 0.0 {
-                    for (value, &base) in active.iter_mut().zip(pivot.iter()) {
-                        *value -= projection * base;
-                    }
-                }
-            }
-            let total = if scale == 1.0 { total } else { total / scale };
-            check_finite(total)?;
-            residual[other] -= total * residual[row];
-            if G != 0 {
-                for original in 0..rows {
-                    combinations[other][original] -= total * combinations[row][original];
-                }
+        let total = if self.scale == 1.0 {
+            total
+        } else {
+            total / self.scale
+        };
+        check_finite(total)?;
+        Ok(total)
+    }
+
+    /// Applies this scalar innovation to the error factor and accumulated mean
+    /// correction. The caller supplies the same prepared row, and must have
+    /// validated the active error source columns before the first update.
+    pub fn condition<const N: usize, const C: usize>(
+        self,
+        pivot: &[f32],
+        error: &mut Factor<N, C>,
+        considered: &[bool; N],
+        delta: &mut Vector<N>,
+    ) -> Result<(), NumericalError> {
+        if pivot.len() > C {
+            return Err(NumericalError::InvalidDimension);
+        }
+        for (state, source) in error.rows_mut().enumerate() {
+            if !considered[state] {
+                let gain = self.update_row(pivot, &mut source[..pivot.len()])?;
+                delta[state] += gain * self.residual;
+                check_finite(delta[state])?;
             }
         }
-        if scale != 1.0 {
-            for value in pivot {
-                *value *= scale;
-            }
+        Ok(())
+    }
+
+    /// Projects a later correlated scalar row and its residual onto the
+    /// complement of this innovation. The source row must still use the same
+    /// common source columns and have the same length as the prepared pivot.
+    pub fn orthogonalize(
+        self,
+        pivot: &[f32],
+        other: &mut [f32],
+        residual: &mut f32,
+    ) -> Result<(), NumericalError> {
+        if pivot.len() != other.len() {
+            return Err(NumericalError::InvalidDimension);
         }
+        let total = self.project_row(pivot, other)?;
+        *residual -= total * self.residual;
+        check_finite(*residual)
     }
-    for &value in output.delta.as_slice().iter().chain(output.gain.as_slice()) {
-        check_finite(value)?;
-    }
-    transform(&output.delta, error, columns)?;
-    Udu::factor_into(error, columns, &mut output.covariance)
 }
 
 // Called only for a finite, nonzero row whose direct squared norm is
