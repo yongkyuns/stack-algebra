@@ -147,6 +147,25 @@ name.
 | Rank-deficient or ill-conditioned least squares | SVD |
 | Symmetric eigenvalue problem | Self-adjoint eigendecomposition |
 
+For a general square system, `try_solve` factors and solves in one expression:
+
+```rust
+use stack_algebra::{mat, vector};
+
+let a = mat![f64 => 3.0, 1.0; 1.0, 2.0];
+let b = vector![f64 => 5.0; 5.0];
+let x = a.try_solve(&b).unwrap();
+assert!((a * x - b).norm() < 1e-12);
+```
+
+This uses partial-pivot LU. It reports `DecompositionError::Singular` for an
+exact zero pivot and `NonFinite` for nonfinite inputs, factors, or results.
+`try_inverse()` uses the same checks when an explicit inverse is required.
+These checks do not estimate conditioning or introduce a numerical rank
+threshold. Use pivoted QR or SVD when rank decisions are part of the problem.
+An existing LU factor also offers `try_solve` and `try_inverse`; its ordinary
+`solve` and `inverse` keep their unchecked numerical contract.
+
 For example, solve a small SPD system with Cholesky:
 
 ```rust
@@ -165,6 +184,25 @@ let x = factor.solve(&b);
 If the same kind of system is solved repeatedly, keep the factor object and
 recompute it instead of rebuilding surrounding storage on every iteration.
 [Choosing an API](api-usage.md) shows those reuse patterns.
+
+## Normalize external values
+
+`try_normalize()` returns `None` for an empty, zero, or nonfinite matrix or
+vector. It scales finite nonzero components before computing their norm, so
+even a vector whose original magnitude exceeds the scalar range has a valid
+unit direction:
+
+```rust
+use stack_algebra::vector;
+
+let direction = vector![f32::MAX; f32::MAX; 0.0].try_normalize().unwrap();
+assert!((direction.norm() - 1.0).abs() < 2e-7);
+assert!(vector![0.0_f32; 0.0; 0.0].try_normalize().is_none());
+```
+
+The existing `normalize()` directly divides by the norm and does not validate
+the input. Checked normalization is an explicit operation; ordinary vector
+arithmetic does not repeat it.
 
 ## `no_std` and embedded use
 

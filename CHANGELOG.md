@@ -10,6 +10,12 @@ Rust 1.87 remains the minimum supported version.
 
 ### Added
 
+- Checked `Matrix::try_normalize`, `try_solve`, and `try_inverse`; checked LU
+  solves and inversion with typed singular/nonfinite failures. Existing direct
+  operations retain their numerical contract.
+- `Rotation::to_rotation_matrix()` and frame-preserving cached rotation matrices
+  with typed composition, inverse, vector/point operators, and explicit raw
+  matrix adapters. Conversion reuses the unit invariant without normalization.
 - Constant element access on blocks, maps, strided maps, and row/column views;
   constant row/column selection; and borrowed `segment_at::<LEN, START>()` /
   `segment_mut_at` vector views. Invalid fixed coordinates fail at compile time.

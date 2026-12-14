@@ -581,11 +581,38 @@ impl<const M: usize, const N: usize, T> Matrix<M, N, T> {
     }
 
     /// Returns a normalized copy divided by the Frobenius norm.
+    ///
+    /// This unchecked operation can return non-finite entries for zero or
+    /// non-finite input, or zeros when the norm overflows. Use
+    /// [`Self::try_normalize`] to normalize finite nonzero values at any scale.
     pub fn normalize(self) -> Self
     where
         T: Real + ReductionScalar,
     {
         self / self.norm()
+    }
+
+    /// Returns a unit-Frobenius-norm value for finite, nonzero input.
+    ///
+    /// Returns `None` for an empty matrix, an all-zero matrix, or any non-finite
+    /// entry. Scaling before computing the norm avoids overflow and underflow
+    /// for extreme finite values, even when the original norm is unrepresentable.
+    ///
+    /// ```
+    /// use stack_algebra::vector;
+    ///
+    /// let direction = vector![f32::MAX; f32::MAX].try_normalize().unwrap();
+    /// assert!((direction.norm() - 1.0).abs() < 1e-6);
+    /// assert!(vector![0.0_f32; 0.0].try_normalize().is_none());
+    /// ```
+    #[inline]
+    pub fn try_normalize(self) -> Option<Self>
+    where
+        T: Real,
+    {
+        Some(Self::from_columns(crate::num::normalize_components(
+            self.data,
+        )?))
     }
 }
 

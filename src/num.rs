@@ -7,6 +7,33 @@ pub trait Real: Float {}
 
 impl<T: Float> Real for T {}
 
+/// Normalizes finite, nonzero components without forming their unscaled norm.
+/// Array dimensions remain static through validation, scaling and reduction.
+pub(crate) fn normalize_components<const M: usize, const N: usize, T: Real>(
+    values: [[T; M]; N],
+) -> Option<[[T; M]; N]> {
+    let mut scale = T::zero();
+    for column in values {
+        for value in column {
+            if !value.is_finite() {
+                return None;
+            }
+            scale = scale.max(value.abs());
+        }
+    }
+    if scale == T::zero() {
+        return None;
+    }
+    let scaled = values.map(|column| column.map(|value| value / scale));
+    let norm = scaled
+        .iter()
+        .fold(T::zero(), |sum, column| {
+            column.iter().fold(sum, |sum, value| sum + *value * *value)
+        })
+        .sqrt();
+    Some(scaled.map(|column| column.map(|value| value / norm)))
+}
+
 /// Euclidean norm without overflowing or underflowing the squared components.
 /// All arithmetic stays in f32; no wider intermediates are used.
 /// Infinity takes precedence over NaN, as in the standard hypot operation.

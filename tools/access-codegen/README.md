@@ -56,6 +56,27 @@ On Cortex-M4, both call the same `__aeabi_f2d` helper three times; preserving a
 frame adds no conversion, but changing the scalar precision still has its normal
 cost.
 
+## Cached rotation matrices
+
+The `rotation_matrix_*` and `cached_*` pairs compare a framed cached rotation
+matrix with the corresponding raw matrix expression. On the same Rust 1.100.1
+toolchain and targets:
+
+| Operation | Observed output |
+| --- | --- |
+| Unit quaternion to matrix | `rotation_matrix_raw` is an exact alias of `rotation_matrix_framed` |
+| Matrix inverse | `cached_inverse_raw` is an exact alias of `cached_inverse_framed` |
+| Cached vector rotation | Both forms have the same arithmetic and instruction count; x86-64 scheduling/register choices differ |
+| Matrix composition | Both forms have the same arithmetic and instruction count; register choices or multiplication operand order differ |
+| One conversion reused for two vectors | Matching instructions, apart from local constant-pool labels on Cortex-M4 |
+
+These operations contain no bounds checks, allocator calls, frame metadata, or
+additional normalization. They compare the same matrix representation; the
+matrix stores nine scalars whereas its source quaternion stores four. Numerical
+validation is performed at construction from external coefficients. The checked
+solve and normalization APIs have their explicit validation cost and are not
+covered by these type-wrapper comparisons.
+
 These are compiler-output observations for the named toolchain and targets.
 They establish no physical-device timing or whole-application stack bound.
 Compile-fail rustdoc examples and the `components` integration tests separately

@@ -410,6 +410,14 @@ impl<To, From, T: Real + MatrixScalar + ReductionScalar> Rotation<To, From, T> {
     pub fn matrix(&self) -> Matrix<3, 3, T> {
         rotation_matrix(self.quaternion)
     }
+    /// Computes a reusable rotation matrix while preserving both frame types.
+    ///
+    /// The result stores nine scalars and no quaternion. Conversion reuses this
+    /// rotation's unit invariant, without another normalization or validation.
+    #[inline]
+    pub fn to_rotation_matrix(&self) -> RotationMatrix<To, From, T> {
+        RotationMatrix::from_unframed(crate::RotationMatrix::from_rotation(self))
+    }
     /// Validates proper orthogonality, then stores the resulting unit quaternion.
     #[inline]
     pub fn from_matrix(matrix: Matrix<3, 3, T>) -> Option<Self> {
@@ -544,6 +552,182 @@ impl<To, From, T: Real + MatrixScalar + ReductionScalar> Mul<Point3<From, T>>
         self.rotate_point(rhs)
     }
 }
+
+/// A rotation matrix mapping `From` coordinates into `To`.
+///
+/// Use [`Rotation::to_rotation_matrix`] to compute a matrix once and reuse it
+/// for several vectors or points. This value stores exactly nine scalars; frame
+/// markers add no storage. [`Self::as_matrix`] explicitly borrows unframed
+/// coefficients for Jacobian or covariance algebra without permitting mutation.
+///
+/// Composition uses ordinary matrix multiplication, and inverse uses transpose.
+/// Neither operation normalizes or validates again, so floating-point roundoff
+/// can accumulate during repeated composition.
+///
+/// ```
+/// use stack_algebra::robotics::{Rotation, Vector3};
+/// enum Sensor {}
+/// enum World {}
+/// let c_ws = Rotation::<World, Sensor>::identity().to_rotation_matrix();
+/// let velocity_w = &c_ws * Vector3::<Sensor>::new(1.0, 2.0, 3.0);
+/// let acceleration_w = c_ws * Vector3::<Sensor>::new(0.0, 0.0, -9.8);
+/// assert_eq!(velocity_w.x, 1.0);
+/// assert_eq!(acceleration_w.z, -9.8);
+/// ```
+///
+/// Source frames must match for vectors, points, and composition:
+///
+/// ```compile_fail
+/// use stack_algebra::robotics::{RotationMatrix, Vector3};
+/// enum Sensor {}
+/// enum World {}
+/// let c_ws = RotationMatrix::<World, Sensor>::identity();
+/// let _ = c_ws * Vector3::<World>::new(1.0, 2.0, 3.0);
+/// ```
+///
+/// ```compile_fail
+/// use stack_algebra::robotics::{Point3, RotationMatrix};
+/// enum Sensor {}
+/// enum World {}
+/// let c_ws = RotationMatrix::<World, Sensor>::identity();
+/// let _ = &c_ws * &Point3::<World>::new(1.0, 2.0, 3.0);
+/// ```
+///
+/// ```compile_fail
+/// use stack_algebra::robotics::RotationMatrix;
+/// enum Sensor {}
+/// enum Car {}
+/// enum World {}
+/// let c_ws = RotationMatrix::<World, Sensor>::identity();
+/// let c_cw = RotationMatrix::<Car, World>::identity();
+/// let _ = c_ws * c_cw;
+/// ```
+///
+/// Coefficients stay read-only to preserve the rotation invariant:
+///
+/// ```compile_fail
+/// use stack_algebra::robotics::RotationMatrix;
+/// enum World {}
+/// let mut c = RotationMatrix::<World, World>::identity();
+/// *c.as_matrix().at_mut::<0, 0>() = 2.0;
+/// ```
+#[repr(transparent)]
+#[must_use]
+pub struct RotationMatrix<To, From, T = f32> {
+    rotation: crate::RotationMatrix<T>,
+    frames: FrameInvariant<(To, From)>,
+}
+
+impl<To, From, T: Copy> Copy for RotationMatrix<To, From, T> {}
+impl<To, From, T: Clone> Clone for RotationMatrix<To, From, T> {
+    fn clone(&self) -> Self {
+        Self::from_unframed(self.rotation.clone())
+    }
+}
+impl<To, From, T: PartialEq> PartialEq for RotationMatrix<To, From, T> {
+    fn eq(&self, rhs: &Self) -> bool {
+        self.rotation == rhs.rotation
+    }
+}
+impl<To, From, T: fmt::Debug> fmt::Debug for RotationMatrix<To, From, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("RotationMatrix")
+            .field(&self.rotation)
+            .finish()
+    }
+}
+
+impl<To, From, T> RotationMatrix<To, From, T> {
+    #[inline]
+    fn from_unframed(rotation: crate::RotationMatrix<T>) -> Self {
+        Self {
+            rotation,
+            frames: PhantomData,
+        }
+    }
+
+    /// Explicitly borrows unframed coefficients without permitting mutation.
+    #[inline]
+    pub const fn as_matrix(&self) -> &Matrix<3, 3, T> {
+        self.rotation.matrix()
+    }
+
+    /// Removes the frame and rotation wrappers without copying elements.
+    #[inline]
+    pub fn into_matrix(self) -> Matrix<3, 3, T> {
+        self.rotation.into_matrix()
+    }
+}
+
+impl<To, From, T: Real + MatrixScalar + ReductionScalar> RotationMatrix<To, From, T> {
+    /// Returns the identity mapping between the selected frames.
+    #[inline]
+    pub fn identity() -> Self {
+        Self::from_unframed(crate::RotationMatrix::identity())
+    }
+
+    /// Validates a proper rotation and assigns the selected frame mapping.
+    ///
+    /// Non-finite matrices, scales, shears, and reflections are rejected.
+    /// Orthogonality and determinant checks allow `64 * T::epsilon()` roundoff.
+    #[inline]
+    pub fn from_matrix(matrix: Matrix<3, 3, T>) -> Option<Self> {
+        Some(Self::from_unframed(crate::RotationMatrix::from_matrix(
+            matrix,
+        )?))
+    }
+
+    /// Returns the reverse mapping by transposing the matrix.
+    #[inline]
+    pub fn inverse(&self) -> RotationMatrix<From, To, T> {
+        RotationMatrix::from_unframed(self.rotation.inverse())
+    }
+
+    /// Composes mappings, applying `rhs` first, without renormalizing.
+    #[inline]
+    pub fn compose<Source>(
+        &self,
+        rhs: &RotationMatrix<From, Source, T>,
+    ) -> RotationMatrix<To, Source, T> {
+        RotationMatrix::from_unframed(self.rotation.compose(&rhs.rotation))
+    }
+}
+
+macro_rules! rotation_matrix_product {
+    ($lhs:ty, $rhs:ty) => {
+        impl<To, Via, From, T: Real + MatrixScalar + ReductionScalar> Mul<$rhs> for $lhs {
+            type Output = RotationMatrix<To, From, T>;
+            #[inline]
+            fn mul(self, rhs: $rhs) -> Self::Output {
+                self.compose(&rhs)
+            }
+        }
+    };
+}
+rotation_matrix_product!(RotationMatrix<To, Via, T>, RotationMatrix<Via, From, T>);
+rotation_matrix_product!(RotationMatrix<To, Via, T>, &RotationMatrix<Via, From, T>);
+rotation_matrix_product!(&RotationMatrix<To, Via, T>, RotationMatrix<Via, From, T>);
+rotation_matrix_product!(&RotationMatrix<To, Via, T>, &RotationMatrix<Via, From, T>);
+
+macro_rules! rotation_matrix_action {
+    ($coordinates:ident, $lhs:ty, $rhs:ty) => {
+        impl<To, From, T: Real + MatrixScalar + ReductionScalar> Mul<$rhs> for $lhs {
+            type Output = $coordinates<To, T>;
+            #[inline]
+            fn mul(self, rhs: $rhs) -> Self::Output {
+                $coordinates::from_vector(*self.as_matrix() * *rhs.as_vector())
+            }
+        }
+    };
+}
+rotation_matrix_action!(Vector3, RotationMatrix<To, From, T>, Vector3<From, T>);
+rotation_matrix_action!(Vector3, RotationMatrix<To, From, T>, &Vector3<From, T>);
+rotation_matrix_action!(Vector3, &RotationMatrix<To, From, T>, Vector3<From, T>);
+rotation_matrix_action!(Vector3, &RotationMatrix<To, From, T>, &Vector3<From, T>);
+rotation_matrix_action!(Point3, RotationMatrix<To, From, T>, Point3<From, T>);
+rotation_matrix_action!(Point3, RotationMatrix<To, From, T>, &Point3<From, T>);
+rotation_matrix_action!(Point3, &RotationMatrix<To, From, T>, Point3<From, T>);
+rotation_matrix_action!(Point3, &RotationMatrix<To, From, T>, &Point3<From, T>);
 
 #[inline]
 fn coefficient<T: Real>(value: f64) -> T {
