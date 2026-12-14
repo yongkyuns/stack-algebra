@@ -28,6 +28,28 @@ constructing slices from raw pointers. These APIs are available below the
 Rust 1.87 MSRV, preserve column-major borrowing without `Copy` or `Clone`
 bounds, and reject overflowing zero-sized slice lengths in release builds too.
 
+Named vector components (`Xy`, `Xyz`, and `Xyzw`) and scalar-first quaternion
+components (`Wxyz`) borrow the same initialized array elements. These
+homogeneous `repr(C)` structs have exactly the array's size, alignment, and
+element offsets, including for non-`Copy`, over-aligned, and zero-sized `T`.
+`components.rs` confines the reference casts to safe array-borrowing functions;
+the array length fixes the complete layout, the reference lifetime comes from
+the input borrow, and mutable views require exclusive input access. No value is
+copied, owned twice, or dropped by a view. Column-vector `Deref` implementations
+exist only for the exact two-, three-, and four-element shapes.
+
+`Matrix::at::<R, C>` and `at_mut` validate their coordinates in an inline const
+assertion. Invalid coordinates fail during compilation, including for empty
+dimensions. The unchecked access that follows is therefore always within the
+initialized array, and its lifetime and mutability follow the matrix borrow.
+There is no runtime bounds branch in these constant-coordinate paths.
+
+`tests/components.rs` checks shared element addresses, mutable updates,
+quaternion/vector component order, layout, non-`Copy` drop behavior, constant
+coordinate access, and aligned zero-sized values. It is suitable for the same
+Miri suite as matrix storage. Rustdoc compile-fail cases cover invalid constant
+coordinates and unavailable component names.
+
 ### Dense matrix initialization
 
 `Matrix<MaybeUninit<T>>::uninit` uses the existing safe `Matrix::from_fn`

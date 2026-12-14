@@ -20,10 +20,13 @@ individual API methods.
 
 ## Coordinate frames and rigid transforms
 
-For pose, calibration, and frame conversion, the geometry types avoid treating
+Enable `features = ["robotics"]` for this section. For pose, calibration, and
+frame conversion, the geometry types avoid treating
 rotation as an unstructured matrix when the stronger representation is useful.
 
-- `Quaternion<T>` represents a 3D rotation compactly.
+- `Quaternion<T>` provides raw Hamilton quaternion algebra.
+- `robotics::Rotation<To, From>` preserves the unit invariant and checks frames;
+  `UnitQuaternion<T>` is its unframed alias.
 - `AngleAxis<T>` is convenient at construction and conversion boundaries.
 - `RotationMatrix<T>` exposes the familiar 3x3 representation.
 - `Isometry<T>` combines rotation and translation for rigid transforms.
@@ -43,6 +46,9 @@ let transform = Isometry::from_parts(rotation, axis);
 let point = Vector3f::from_columns([[1.0, 0.0, 0.0]]);
 let transformed = transform.apply_point(&point);
 ```
+
+See [Robotics and safe access](robotics.md) for named components, frame checks,
+unit-quaternion behavior, and constant-coordinate indexing.
 
 A useful boundary is to keep a rotation-specific type while the value represents
 a physical rotation, then convert to a dense matrix only when the surrounding

@@ -87,6 +87,22 @@ pub trait MatrixRead<const M: usize, const N: usize, T> {
 pub trait MatrixWrite<const M: usize, const N: usize, T>: MatrixRead<M, N, T> {
     /// Returns the mutable element at `(row, column)`, or `None` when out of bounds.
     fn get_mut(&mut self, row: usize, column: usize) -> Option<&mut T>;
+
+    /// Copies a matching fixed-size view into this storage without allocating.
+    #[inline]
+    fn copy_from<V: MatrixRead<M, N, T>>(&mut self, source: &V)
+    where
+        Self: Sized,
+        T: Copy,
+    {
+        for column in 0..N {
+            for row in 0..M {
+                *self
+                    .get_mut(row, column)
+                    .expect("matching output dimensions") = *source.get_in_bounds(row, column);
+            }
+        }
+    }
 }
 
 impl<const M: usize, const N: usize, T> MatrixRead<M, N, T> for Matrix<M, N, T> {
@@ -227,6 +243,15 @@ pub struct BlockMut<'a, const M: usize, const N: usize, const R: usize, const C:
 impl<'a, const M: usize, const N: usize, const R: usize, const C: usize, T>
     BlockMut<'a, M, N, R, C, T>
 {
+    /// Copies a matching fixed-size view into this block without a temporary matrix.
+    #[inline]
+    pub fn copy_from<V: MatrixRead<R, C, T>>(&mut self, source: &V)
+    where
+        T: Copy,
+    {
+        MatrixWrite::copy_from(self, source);
+    }
+
     pub(crate) fn new(
         matrix: &'a mut Matrix<M, N, T>,
         row_offset: usize,
@@ -311,6 +336,21 @@ impl<const M: usize, const N: usize, const R: usize, const C: usize, T> MatrixWr
     #[inline]
     fn get_mut(&mut self, row: usize, column: usize) -> Option<&mut T> {
         BlockMut::get_mut(self, row, column)
+    }
+
+    #[inline(always)]
+    fn copy_from<V: MatrixRead<R, C, T>>(&mut self, source: &V)
+    where
+        T: Copy,
+    {
+        // Validate each contiguous output region once. Iteration then carries
+        // the bounds proof, avoiding a checked mutable lookup for every scalar.
+        let columns = &mut self.matrix.data[self.column_offset..][..C];
+        for (column, values) in columns.iter_mut().enumerate() {
+            for (row, output) in values[self.row_offset..][..R].iter_mut().enumerate() {
+                *output = *source.get_in_bounds(row, column);
+            }
+        }
     }
 }
 

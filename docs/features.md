@@ -33,7 +33,7 @@ The main dense types are:
 - `Matrix<M, N, T>` and `Vector<M, T>`;
 - common aliases such as `Matrix2f`, `Matrix3f`, `Matrix4f`, `Matrix2d`,
   `Matrix3d`, `Matrix4d`, `Vector3f`, and `Vector3d`;
-- construction macros `matrix!`, `vector!`, `eye!`, `zeros!`, `ones!`, and
+- construction macros `mat!` / `matrix!`, `vector!`, `eye!`, `zeros!`, `ones!`, and
   `diag!`.
 
 Core operations include indexing, addition/subtraction, scalar arithmetic,
@@ -73,9 +73,9 @@ where they fit the operation.
 `SelfAdjointLower`, `SelfAdjointUpper`, and `SelfAdjointView` let one triangle be
 authoritative for a symmetric matrix without materializing the mirrored half.
 
-## Geometry
+## Robotics and geometry (optional)
 
-The geometry module provides fixed-size 3D types:
+Enable `features = ["robotics"]` for the fixed-size 3D types:
 
 - `Quaternion<T>`;
 - `AngleAxis<T>`;
@@ -83,8 +83,23 @@ The geometry module provides fixed-size 3D types:
 - `Isometry<T>` for rigid transforms;
 - `AffineTransform<T>` for general affine transforms.
 
-These types use the same explicit scalar/storage model as the dense matrix API
-and do not require a robotics framework.
+The `robotics` module adds frame-aware `Vector3`, `Point3`, and
+`Rotation<To, From>`, with `UnitQuaternion` as an unframed rotation alias. It
+also supplies skew matrices, rotation/Euler conversions, and derivatives used
+by estimators. Frames occupy no storage; the feature adds no dependencies.
+See [Robotics and safe access](robotics.md) for conventions and migration.
+
+Named core-vector components and constant-coordinate `at` / `block_at` access
+are available without the feature. Their dimensions are checked at compile time.
+
+## Covariance factors
+
+`Factor<N, C>` stores a row-contiguous common-noise factor with a fixed capacity.
+`Udu<N>` supports single-precision semidefinite covariance, solves, transforms,
+and exact zero directions. The `covariance` module supplies marginalization,
+reusable conditioning output (`Conditioned`), and projected covariance
+diagonals. Numerical failures return `NumericalError`. These operations are
+part of the default core and do not depend on sensor or navigation models.
 
 ## Bounded and sparse storage
 

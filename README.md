@@ -10,11 +10,11 @@ Predictable linear algebra for embedded and robotics workloads: fixed-size and t
 
 ## Status
 
-This source tree prepares **`0.3.0`**; publication is pending. The manifest version is not evidence of a crates.io release, and the published crate may lag the API documented here. The declared and CI-tested MSRV for the `0.3` line is **Rust 1.87**.
+This source tree prepares **`0.4.0`**; publication is pending. The manifest version is not evidence of a crates.io release, and the published crate may lag the API documented here. The declared and CI-tested MSRV for the `0.4` line is **Rust 1.87**.
 
 - `cargo add stack-algebra` installs the current crates.io release.
-- The examples below describe the current `0.3` development API unless noted otherwise.
-- The [0.3 stabilization plan](docs/stabilization-plan.md) records release gates and completed work.
+- The examples below describe the current `0.4` development API unless noted otherwise.
+- The [0.3 stabilization history](docs/stabilization-plan.md) records the preceding release work; [the changelog](CHANGELOG.md) describes the current API changes.
 - The [release process](docs/releasing.md) documents MSRV, release qualification, and guarded publication.
 - The [feature set](docs/features.md) is the capability/limitation reference.
 
@@ -26,7 +26,7 @@ This source tree prepares **`0.3.0`**; publication is pending. The manifest vers
 - `Map`, `MapMut`, `StridedMap`, blocks, rows, and columns provide zero-copy views over caller-owned storage.
 - Dense solvers include Cholesky, pivoted/non-pivoted LDLT, LU, Householder QR, column-pivoted QR, SVD, and self-adjoint eigendecomposition.
 - Fixed-capacity scalar and block CSC/CSR types provide sparse matvec, symbolic/numeric reuse, Cholesky, and LDLT paths with explicit capacity diagnostics and fallback semantics.
-- Geometry includes quaternions, rotation matrices, angle-axis, isometries, and affine transforms.
+- Optional `robotics` support includes frame-aware vectors, points, unit rotations, quaternions, skew/Euler operations, and rigid transforms.
 - x86 SSE2/AVX2/FMA and AArch64 NEON kernels are selected at compile time where supported; portable scalar implementations remain the reference path.
 
 Inline storage describes representation, not physical placement. Values may live on a task stack, in static storage, inside another state object, in an arena, or in caller-owned external buffers. Applications remain responsible for choosing placement that fits their RAM/stack budget.
@@ -39,7 +39,7 @@ For the latest published crates.io release:
 cargo add stack-algebra
 ```
 
-The current guide and examples track the `0.3` API being prepared for release. Until publication, evaluate that API directly from `main`:
+The current guide and examples track the `0.4` API being prepared for release. Until publication, evaluate that API directly from `main`:
 
 ```toml
 [dependencies]
@@ -48,7 +48,7 @@ stack-algebra = { git = "https://github.com/yongkyuns/stack-algebra", branch = "
 
 For reproducible builds, replace `branch = "main"` with an exact `rev = "<commit>"` once you have selected the revision you want to consume.
 
-A minimal `0.3` solver example is:
+A minimal solver example is:
 
 ```rust
 use stack_algebra::mat;
@@ -60,7 +60,7 @@ let x = factor.solve(&b);
 assert!((a * x - b).norm() < 1.0e-12);
 ```
 
-Eigen differential tests live in the non-published `tools/eigen-harness` package. The core crate has no Eigen feature, C++ build script, or `cc` build dependency. Repository CI installs Eigen only for that harness; ordinary default/`std` consumers never perform Eigen discovery or compile the bridge.
+Eigen differential tests live in the non-published `tools/eigen-harness` package. The core crate has no Eigen feature, C++ build script, or `cc` build dependency. Repository CI installs Eigen only for that harness; ordinary core, `std`, and `robotics` consumers never perform Eigen discovery or compile the bridge.
 
 ## Common API patterns
 
@@ -99,6 +99,13 @@ there is no new storage wrapper, runtime shape check, or allocator dependency.
 `diag!` creates a dense matrix with zero off-diagonal entries, using the same
 inline storage as any square matrix of that size.
 
+Core vectors expose named `.x/.y/.z/.w` fields for their exact dimensions.
+`at::<ROW, COL>()` and constant-offset blocks reject invalid coordinates at
+compile time. Enable `features = ["robotics"]` for `Rotation<To, From>`,
+frame-aware vectors/points, and quaternion operations. The feature adds no
+dependencies or heap storage. See [Robotics and safe access](docs/robotics.md)
+for examples, quaternion conventions, and the `0.4` migration.
+
 Dense factors support reusable solve/output paths, and mapped contiguous column-major inputs can reuse the optimized owned-matrix kernels without copying. Padded or arbitrary-stride views remain zero-copy and use the generic view path rather than silently materializing temporary matrices.
 
 The repository keeps four executable teaching examples: [streaming square-root RLS](examples/recursive_least_squares.rs), [batch QR fitting from a borrowed buffer](examples/mapped_least_squares.rs), a [two-state position/velocity Kalman filter](examples/kalman_1d.rs), and [embedded storage budgeting](examples/embedded_resource_budget.rs). Build and documentation CI execute these examples. They demonstrate library usage, not full navigation systems or representative performance baselines. Start with [online calibration using RLS](docs/tutorial-recursive-least-squares.md); its estimator retains no sample history and is compiled through a separate `no_std` Cortex-M consumer. For model assumptions and other guidance, see [Tutorials](docs/tutorials.md), [Getting started](docs/getting-started.md), [API usage](docs/api-usage.md), and [Use cases](docs/use-cases.md).
@@ -107,7 +114,7 @@ The repository keeps four executable teaching examples: [streaming square-root R
 
 CI covers Rust 1.87 MSRV builds, representative runnable examples, host tests, rustdoc examples, formatting, Clippy, Miri, cross-target builds, native AArch64 tests, and QEMU smoke execution for representative Cortex-M, RISC-V32, and AArch64 paths. The project also records reproducible Cortex-M static-size and painted-stack measurements from isolated QEMU qualification workloads and enforces deliberately generous per-workload regression budgets on a pinned Rust 1.98.0 qualification toolchain.
 
-Those checks are **not physical-device timing evidence**. No STM32/ESP/other real-device performance claim is made without a named-board measurement. Physical Cortex-M timing is a follow-up evidence tier, not a prerequisite for publishing the portable `0.3` library.
+Those checks are **not physical-device timing evidence**. No STM32/ESP/other real-device performance claim is made without a named-board measurement. Physical Cortex-M timing is a follow-up evidence tier, not a prerequisite for publishing the portable `0.4` library.
 
 Performance claims are similarly evidence-scoped:
 

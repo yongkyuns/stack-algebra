@@ -25,7 +25,7 @@ use core::ops::{
 use crate::index::MatrixIndex;
 use crate::kernels::{matmul, matvec, MatrixScalar, ReductionScalar};
 use crate::num::Zero;
-use crate::view::{Map, MatrixRead, StridedMap};
+use crate::view::{Map, MatrixRead, MatrixWrite, StridedMap};
 use crate::{Matrix, Vector};
 
 #[inline]
@@ -114,7 +114,7 @@ pub fn matvec_view_into<const M: usize, const N: usize, T, V>(
 /// Computes `lhs * rhs` directly from fixed-size matrix views.
 ///
 /// Both operands may be borrowed views with different backing layouts. The
-/// destination is an owning fixed-size matrix supplied by the caller. This
+/// destination is an owning matrix or writable view supplied by the caller. This
 /// generic path accepts arbitrary [`MatrixRead`] implementations; the direct
 /// `Map` and `StridedMap` methods use the optimized owned-matrix kernels when
 /// their storage is exactly column-major contiguous.
@@ -136,7 +136,7 @@ pub fn matvec_view_into<const M: usize, const N: usize, T, V>(
 pub fn matmul_view_into<const M: usize, const N: usize, const P: usize, T, Lhs, Rhs>(
     lhs: &Lhs,
     rhs: &Rhs,
-    output: &mut Matrix<M, P, T>,
+    output: &mut impl MatrixWrite<M, P, T>,
 ) where
     T: Copy + Zero + Add<Output = T> + Mul<Output = T>,
     Lhs: MatrixRead<M, N, T>,
@@ -149,7 +149,9 @@ pub fn matmul_view_into<const M: usize, const N: usize, const P: usize, T, Lhs, 
                 value =
                     value + *lhs.get_in_bounds(row, shared) * *rhs.get_in_bounds(shared, column);
             }
-            output[(row, column)] = value;
+            *output
+                .get_mut(row, column)
+                .expect("output dimensions match the product") = value;
         }
     }
 }
