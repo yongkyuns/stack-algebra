@@ -174,3 +174,34 @@ fn row_and_column_views_reborrow_without_crossing_storage() {
 
     assert_eq!(matrix, matrix![1, 20, 3; 40, 5, 60; 7, 80, 9]);
 }
+
+#[test]
+fn unified_products_accept_owned_and_borrowed_storage() {
+    use stack_algebra::{MatrixRead, MatrixWrite};
+
+    let lhs = matrix![1.0_f32, 2.0; 3.0, 4.0];
+    let rhs = matrix![5.0_f32, 6.0; 7.0, 8.0];
+    let backing = matrix![99.0_f32, 5.0, 6.0; 99.0, 7.0, 8.0];
+    let block = backing.block_at::<2, 2, 0, 1>();
+    let expected = lhs * rhs;
+    assert_eq!(lhs * &block, expected);
+    assert_eq!(&block * lhs, rhs * lhs);
+    let padded = [5.0_f32, 6.0, 99.0, 7.0, 8.0, 88.0];
+    let strided = StridedMap::<2, 2, _>::from_slice(&padded, 3, 1).unwrap();
+    assert_eq!(&lhs * &strided, expected);
+
+    let mut destination = Matrix::<3, 3>::from_rows([[99.; 3]; 3]);
+    lhs.mul_into(&block, &mut destination.block_mut_at::<2, 2, 1, 1>());
+    assert_eq!(destination, matrix![99.0_f32, 99.0, 99.0; 99.0, 19.0, 22.0; 99.0, 43.0, 50.0]);
+    block.mul_into(&lhs, &mut destination.block_mut_at::<2, 2, 1, 1>());
+    assert_eq!(destination.block_at::<2, 2, 1, 1>().to_matrix(), rhs * lhs);
+
+    let mut data = padded;
+    let mut mapped = StridedMapMut::<2, 2, _>::from_slice(&mut data, 3, 1).unwrap();
+    mapped.left_mul_in_place(&lhs);
+    assert_eq!(mapped.to_matrix(), expected);
+    mapped.right_mul_in_place(&rhs);
+    assert_eq!(mapped.to_matrix(), expected * rhs);
+    assert_eq!(data[2], 99.0);
+    assert_eq!(data[5], 88.0);
+}
