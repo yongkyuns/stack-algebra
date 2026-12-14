@@ -70,7 +70,7 @@ fn agrees_with_nalgebra_absolute_cutoff_on_scaled_correlated_systems() {
 #[test]
 #[should_panic(expected = "SVD cutoff")]
 fn negative_absolute_cutoff_is_rejected() {
-    Matrix::<2, 2, f32>::eye()
+    let _ = Matrix::<2, 2, f32>::eye()
         .try_svd()
         .unwrap()
         .pseudo_inverse_with_absolute_threshold(-1.0);
@@ -79,7 +79,7 @@ fn negative_absolute_cutoff_is_rejected() {
 #[test]
 #[should_panic(expected = "SVD cutoff")]
 fn nan_absolute_cutoff_is_rejected() {
-    Matrix::<2, 2, f32>::eye()
+    let _ = Matrix::<2, 2, f32>::eye()
         .try_svd()
         .unwrap()
         .pseudo_inverse_with_absolute_threshold(f32::NAN);
