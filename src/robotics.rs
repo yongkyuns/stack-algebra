@@ -5,12 +5,17 @@
 //! not implicitly convert to unframed matrices.
 //!
 //! ```
-//! use stack_algebra::robotics::{Rotation, Vector3};
+//! use stack_algebra::robotics::{Point3, Rotation, Vector3};
 //! enum Sensor {}
 //! enum Car {}
 //! let acceleration = Rotation::<Car, Sensor>::identity()
 //!     * Vector3::<Sensor>::new(1.0, 2.0, 3.0);
 //! assert_eq!(acceleration.x, 1.0);
+//! let mut velocity = Vector3::<Car>::default();
+//! velocity += 0.5 * &acceleration;
+//! let mut position = Point3::<Car, f64>::new(10.0, 20.0, 30.0);
+//! position += (0.5 * velocity).cast::<f64>();
+//! assert_eq!(position.x, 10.25);
 //! ```
 //!
 //! ```compile_fail
@@ -40,12 +45,41 @@
 //! enum World {}
 //! let _ = Point3::<World>::new(1.0, 2.0, 3.0) + Point3::<World>::new(1.0, 2.0, 3.0);
 //! ```
+//!
+//! Scalar conversion preserves the frame, and assignment has the same frame
+//! and point rules as value arithmetic:
+//!
+//! ```compile_fail
+//! use stack_algebra::robotics::Vector3;
+//! enum Sensor {}
+//! enum World {}
+//! let sensor = Vector3::<Sensor>::new(1.0, 2.0, 3.0);
+//! let _: Vector3<World, f64> = sensor.cast();
+//! ```
+//!
+//! ```compile_fail
+//! use stack_algebra::robotics::Vector3;
+//! enum Sensor {}
+//! enum World {}
+//! let mut sensor = Vector3::<Sensor>::new(1.0, 2.0, 3.0);
+//! sensor += &Vector3::<World>::new(1.0, 2.0, 3.0);
+//! ```
+//!
+//! ```compile_fail
+//! use stack_algebra::robotics::Point3;
+//! enum World {}
+//! let mut point = Point3::<World>::new(1.0, 2.0, 3.0);
+//! point += Point3::<World>::new(1.0, 2.0, 3.0);
+//! ```
 
 use crate::{Matrix, MatrixScalar, Quaternion, Real, ReductionScalar, Vector, Wxyz, Xyz};
 use core::{
     fmt,
     marker::PhantomData,
-    ops::{Add, Deref, DerefMut, Div, Index, IndexMut, Mul, Neg, Sub},
+    ops::{
+        Add, AddAssign, Deref, DerefMut, Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Sub,
+        SubAssign,
+    },
 };
 
 type FrameInvariant<F> = PhantomData<fn(F) -> F>;
@@ -54,6 +88,7 @@ macro_rules! coordinates {
     ($(#[$docs:meta])* $name:ident) => {
         $(#[$docs])*
         #[repr(transparent)]
+        #[must_use]
         pub struct $name<F, T = f32> {
             values: Vector<3, T>,
             frame: FrameInvariant<F>,
@@ -80,6 +115,18 @@ macro_rules! coordinates {
             /// Returns owned coordinates at an array boundary.
             #[inline]
             pub fn into_array(self) -> [T; 3] { let [values] = self.values.data; values }
+            /// Converts scalars with Rust's primitive cast semantics, retaining the frame.
+            ///
+            /// This conversion is explicit and can lose precision or range when
+            /// narrowing. It does not validate finiteness or change coordinate frames.
+            #[inline]
+            pub fn cast<U>(&self) -> $name<F, U>
+            where
+                T: Copy + crate::AsPrimitive<U>,
+                U: 'static + Copy,
+            {
+                $name::from_vector(self.values.cast())
+            }
         }
         impl<F, T: Real> $name<F, T> {
             /// Returns whether every component is finite.
@@ -220,6 +267,69 @@ impl<F, T: Copy + Sub<Output = T>> Sub for Point3<F, T> {
     }
 }
 
+macro_rules! coordinate_assign {
+    ($target:ident, $trait:ident, $method:ident) => {
+        impl<F, T: Copy + $trait> $trait<Vector3<F, T>> for $target<F, T> {
+            #[inline]
+            fn $method(&mut self, rhs: Vector3<F, T>) {
+                self.values.$method(rhs.values);
+            }
+        }
+        impl<F, T: Copy + $trait> $trait<&Vector3<F, T>> for $target<F, T> {
+            #[inline]
+            fn $method(&mut self, rhs: &Vector3<F, T>) {
+                self.values.$method(&rhs.values);
+            }
+        }
+    };
+}
+coordinate_assign!(Vector3, AddAssign, add_assign);
+coordinate_assign!(Vector3, SubAssign, sub_assign);
+coordinate_assign!(Point3, AddAssign, add_assign);
+coordinate_assign!(Point3, SubAssign, sub_assign);
+
+macro_rules! vector_scalar_assign {
+    ($trait:ident, $method:ident) => {
+        impl<F, T: Copy + $trait> $trait<T> for Vector3<F, T> {
+            #[inline]
+            fn $method(&mut self, rhs: T) {
+                self.values.$method(rhs);
+            }
+        }
+        impl<F, T: Copy + $trait> $trait<&T> for Vector3<F, T> {
+            #[inline]
+            fn $method(&mut self, rhs: &T) {
+                self.values.$method(rhs);
+            }
+        }
+    };
+}
+vector_scalar_assign!(MulAssign, mul_assign);
+vector_scalar_assign!(DivAssign, div_assign);
+
+macro_rules! scalar_vector_mul {
+    ($scalar:ty) => {
+        impl<F> Mul<Vector3<F, $scalar>> for $scalar {
+            type Output = Vector3<F, $scalar>;
+
+            #[inline]
+            fn mul(self, rhs: Vector3<F, $scalar>) -> Self::Output {
+                rhs * self
+            }
+        }
+        impl<F> Mul<&Vector3<F, $scalar>> for $scalar {
+            type Output = Vector3<F, $scalar>;
+
+            #[inline]
+            fn mul(self, rhs: &Vector3<F, $scalar>) -> Self::Output {
+                *rhs * self
+            }
+        }
+    };
+}
+scalar_vector_mul!(f32);
+scalar_vector_mul!(f64);
+
 /// Marker for quaternion rotations without application-specific frame names.
 pub enum Unframed {}
 /// A unit quaternion without application-specific frame names.
@@ -236,6 +346,7 @@ pub type UnitQuaternion<T = f32> = Rotation<Unframed, Unframed, T>;
 /// q.w = 2.0;
 /// ```
 #[repr(transparent)]
+#[must_use]
 pub struct Rotation<To, From, T = f32> {
     quaternion: Quaternion<T>,
     frames: FrameInvariant<(To, From)>,

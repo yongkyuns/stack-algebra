@@ -11,7 +11,7 @@
 //! ```
 //! use stack_algebra::{mat, Factor, Udu};
 //! let mut rows = Factor::from_view(&mat![f32 => 1.0, 1.0e-4; 1.0, 0.0]);
-//! let covariance = Udu::from_factor_in_place(&mut rows, 2).unwrap();
+//! let covariance = Udu::from_full_factor_in_place(&mut rows).unwrap();
 //! assert!((covariance.pivots()[0] - 1.0e-8).abs() < 2.0e-15);
 //! ```
 
@@ -78,6 +78,7 @@ pub enum NumericalError {
 /// Algorithms take the number of active columns explicitly.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct Factor<const N: usize, const C: usize> {
     storage: Matrix<C, N>,
 }
@@ -100,6 +101,47 @@ impl<const N: usize, const C: usize> Factor<N, C> {
     /// Copies a matrix-shaped view into contiguous factor rows.
     pub fn from_view<V: MatrixRead<N, C, f32>>(view: &V) -> Self {
         Self::from_fn(|row, column| *view.get_in_bounds(row, column))
+    }
+
+    /// Borrows a logical element with its coordinates checked at compile time.
+    #[inline]
+    pub fn at<const ROW: usize, const COL: usize>(&self) -> &f32 {
+        self.storage.at::<COL, ROW>()
+    }
+
+    /// Mutably borrows a logical element with no runtime bounds check.
+    #[inline]
+    pub fn at_mut<const ROW: usize, const COL: usize>(&mut self) -> &mut f32 {
+        self.storage.at_mut::<COL, ROW>()
+    }
+
+    /// Copies a covariance square root into fixed destination columns.
+    ///
+    /// The column range is checked at compile time. Other columns are unchanged;
+    /// no intermediate square matrix or runtime dimension check is needed.
+    ///
+    /// ```
+    /// use stack_algebra::{mat, Factor, Udu};
+    /// let covariance = Udu::from_diagonal(mat![4.0; 9.0]).unwrap();
+    /// let mut output = Factor::<2, 4>::zero();
+    /// output.copy_square_root_at::<1>(&covariance);
+    /// assert_eq!(*output.at::<0, 1>(), 2.0);
+    /// assert_eq!(*output.at::<1, 2>(), 3.0);
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::{Factor, Udu};
+    /// Factor::<2, 3>::zero().copy_square_root_at::<2>(&Udu::zero());
+    /// ```
+    #[inline]
+    pub fn copy_square_root_at<const COL: usize>(&mut self, covariance: &Udu<N>) {
+        const {
+            assert!(
+                COL <= C && N <= C - COL,
+                "square-root columns exceed factor capacity"
+            );
+        }
+        covariance.write_square_root_in_bounds(self, COL);
     }
 
     /// Borrows one complete contiguous row.
@@ -274,6 +316,7 @@ impl<const N: usize, const C: usize> MatrixWrite<N, C, f32> for Factor<N, C> {
 /// Zero diagonal pivots represent exact fixed directions. They are valid for
 /// propagation, but [`Self::solve`] rejects a covariance with any zero pivot.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct Udu<const N: usize> {
     upper: Matrix<N, N>,
     diagonal: Vector<N>,
@@ -364,6 +407,16 @@ impl<const N: usize> Udu<N> {
         Ok(result)
     }
 
+    /// Factors using every column of the fixed-size input.
+    ///
+    /// Rows become orthogonal residuals and may change on a numerical error.
+    #[inline]
+    pub fn from_full_factor_in_place<const C: usize>(
+        rows: &mut Factor<N, C>,
+    ) -> Result<Self, NumericalError> {
+        Self::from_factor_in_place(rows, C)
+    }
+
     /// Factors directly into caller-owned storage without a matrix-sized return.
     ///
     /// Invalid dimensions and non-finite active inputs are rejected before any
@@ -444,13 +497,24 @@ impl<const N: usize> Udu<N> {
         if first_column > C || N > C - first_column {
             return Err(NumericalError::InvalidDimension);
         }
+        self.write_square_root_in_bounds(destination, first_column);
+        Ok(())
+    }
+
+    // The dynamic entry point validates the range; Factor's constant entry
+    // point proves it at compile time. Both share the same arithmetic order.
+    #[inline]
+    fn write_square_root_in_bounds<const C: usize>(
+        &self,
+        destination: &mut Factor<N, C>,
+        first_column: usize,
+    ) {
         for j in 0..N {
             let scale = <f32 as Float>::sqrt(self.diagonal[j]);
             for (i, row) in destination.rows_mut().enumerate() {
                 row[first_column + j] = self.upper[(i, j)] * scale;
             }
         }
-        Ok(())
     }
 
     /// Returns `U sqrt(D)` as an ordinary square matrix.
@@ -529,7 +593,7 @@ impl<const N: usize> Udu<N> {
     /// let _ = covariance.solve(&mat![1.0; 2.0; 3.0]);
     /// ```
     pub fn solve(&self, rhs: &Vector<N>) -> Result<Vector<N>, NumericalError> {
-        self.solve_leading(rhs, N)
+        self.solve_active(rhs, N)
     }
 
     /// Solves a leading active block of a factor whose remaining pivots are zero.
@@ -537,10 +601,17 @@ impl<const N: usize> Udu<N> {
     /// Entries beyond `size` in `rhs` are ignored and the returned tail is zero.
     /// The factor must describe a zero-padded active covariance, as returned by
     /// [`marginal`]; this does not extract a principal block of a general factor.
+    #[deprecated(note = "Use Marginal::solve to retain the validated active size")]
     pub fn solve_leading(&self, rhs: &Vector<N>, size: usize) -> Result<Vector<N>, NumericalError> {
         if size > N {
             return Err(NumericalError::InvalidDimension);
         }
+        self.solve_active(rhs, size)
+    }
+
+    // Only full-size solves, validated legacy calls, or Marginal's private
+    // active size reach this kernel.
+    fn solve_active(&self, rhs: &Vector<N>, size: usize) -> Result<Vector<N>, NumericalError> {
         let mut result = Vector::<N>::zeros();
         for i in (0..size).rev() {
             check_finite(rhs[i])?;
@@ -571,10 +642,15 @@ impl<const N: usize> Udu<N> {
     /// Computes `rhsᵀ P⁻¹ rhs` as a positive sum for a zero-padded active factor.
     ///
     /// The leading-block restriction is the same as [`Self::solve_leading`].
+    #[deprecated(note = "Use Marginal::mahalanobis_squared to retain the validated active size")]
     pub fn mahalanobis_leading(&self, rhs: &Vector<N>, size: usize) -> Result<f32, NumericalError> {
         if size > N {
             return Err(NumericalError::InvalidDimension);
         }
+        self.mahalanobis_active(rhs, size)
+    }
+
+    fn mahalanobis_active(&self, rhs: &Vector<N>, size: usize) -> Result<f32, NumericalError> {
         let mut whitened = Vector::<N>::zeros();
         for i in (0..size).rev() {
             check_finite(rhs[i])?;
@@ -643,12 +719,13 @@ impl<const N: usize> Udu<N> {
                 factor[(i, j)] = value * <f32 as Float>::sqrt(self.diagonal[j]);
             }
         }
-        Self::from_factor_in_place(&mut factor, N)
+        Self::from_full_factor_in_place(&mut factor)
     }
 }
 
 /// A selected observation covariance, compacted in original row order.
 #[derive(Clone, Copy, Debug)]
+#[must_use]
 pub struct Marginal<const M: usize> {
     factor: Udu<M>,
     indices: [usize; M],
@@ -656,6 +733,27 @@ pub struct Marginal<const M: usize> {
 }
 
 impl<const M: usize> Marginal<M> {
+    /// Solves the selected covariance with a compacted right-hand side.
+    ///
+    /// The first [`Self::len`] entries of `rhs` correspond to [`Self::indices`]
+    /// in that order. The remaining entries are ignored and the output tail is
+    /// zero. The active size and zero-padded factor cannot be mismatched.
+    /// A zero active pivot returns [`NumericalError::Singular`].
+    #[inline]
+    pub fn solve(&self, rhs: &Vector<M>) -> Result<Vector<M>, NumericalError> {
+        self.factor.solve_active(rhs, self.size)
+    }
+
+    /// Computes the squared Mahalanobis distance of a compacted residual.
+    ///
+    /// Residual entries follow [`Self::indices`]; the unused tail is ignored.
+    /// An empty marginal has distance zero. A zero active pivot returns
+    /// [`NumericalError::Singular`]; no variance floor is introduced.
+    #[inline]
+    pub fn mahalanobis_squared(&self, residual: &Vector<M>) -> Result<f32, NumericalError> {
+        self.factor.mahalanobis_active(residual, self.size)
+    }
+
     /// Borrows the compacted covariance factor; unused pivots are zero.
     pub const fn factor(&self) -> &Udu<M> {
         &self.factor
@@ -712,6 +810,7 @@ pub fn marginal<const M: usize, const C: usize>(
 
 /// Numerical result of conditioning errors on a selected set of observations.
 #[derive(Clone, Copy, Debug)]
+#[must_use]
 pub struct Conditioned<const N: usize, const M: usize> {
     /// Mean correction in the original error coordinates.
     pub delta: Vector<N>,
@@ -803,9 +902,7 @@ pub fn condition_selected_into<const N: usize, const M: usize, const C: usize>(
                 rhs[row] = compensated_dot(&source[..columns], &observation[original][..columns]);
                 check_finite(rhs[row])?;
             }
-            let solved = selected_covariance
-                .factor()
-                .solve_leading(&rhs, selected_covariance.len())?;
+            let solved = selected_covariance.solve(&rhs)?;
             for (row, &original) in selected_covariance.indices().iter().enumerate() {
                 output.gain[(state_row, original)] = solved[row];
             }

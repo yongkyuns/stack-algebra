@@ -12,6 +12,54 @@ enum Car {}
 enum World {}
 
 #[test]
+fn framed_assignment_supports_position_updates_without_erasing_frames() {
+    let acceleration = Vector3::<World>::new(2.0, -4.0, 8.0);
+    let mut velocity = Vector3::<World>::new(10.0, 20.0, 30.0);
+    velocity += 0.5 * &acceleration;
+    velocity -= &acceleration;
+    velocity += &acceleration;
+    velocity -= 0.5 * acceleration;
+    assert_eq!(velocity.into_array(), [10.0, 20.0, 30.0]);
+
+    velocity *= 2.0;
+    velocity /= &4.0;
+    velocity *= &4.0;
+    velocity /= 2.0;
+    assert_eq!(velocity.into_array(), [10.0, 20.0, 30.0]);
+
+    let delta = Vector3::<World>::new(0.125, -0.25, 0.5);
+    let mut position = Point3::<World, f64>::new(6_000_000.0, 2.0, -3.0);
+    position += delta.cast::<f64>();
+    assert_eq!(position.into_array(), [6_000_000.125, 1.75, -2.5]);
+    position -= &delta.cast::<f64>();
+    position += &delta.cast::<f64>();
+    position -= delta.cast::<f64>();
+    assert_eq!(position.into_array(), [6_000_000.0, 2.0, -3.0]);
+
+    let precise = Vector3::<World, f64>::new(1.0 + f64::EPSILON, -2.0, 3.0);
+    let borrowed: Vector3<World, f64> = 2.0 * &precise;
+    let owned: Vector3<World, f64> = 2.0 * precise;
+    assert_eq!(borrowed.into_array(), [2.0 + 2.0 * f64::EPSILON, -4.0, 6.0]);
+    assert_eq!(owned, borrowed);
+}
+
+#[test]
+fn framed_casts_retain_primitive_conversion_semantics() {
+    let position = Point3::<World>::new(1.25, -0.0, -2.5);
+    let widened: Point3<World, f64> = position.cast();
+    assert_eq!(widened.into_array(), [1.25, -0.0, -2.5]);
+    assert_eq!(widened.y.to_bits(), (-0.0_f64).to_bits());
+
+    // Casts change precision only; callers still decide whether finite values
+    // and representable ranges are required at a particular input boundary.
+    let input = Vector3::<Sensor, f64>::new(f64::MAX, -0.0, f64::NAN);
+    let narrowed: Vector3<Sensor> = input.cast();
+    assert_eq!(narrowed.x, f32::INFINITY);
+    assert_eq!(narrowed.y.to_bits(), (-0.0_f32).to_bits());
+    assert!(narrowed.z.is_nan());
+}
+
+#[test]
 fn triad_recovers_rotation_and_rejects_undefined_direction_pairs() {
     let primary = vector![f64 => 0.2; -0.7; 1.3];
     let secondary = vector![f64 => 1.4; 0.3; -0.2];
