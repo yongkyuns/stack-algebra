@@ -113,7 +113,7 @@ pub use covariance::{Factor, NumericalError, Udu};
 pub use geometry::{AffineTransform, AngleAxis, Isometry, Quaternion, RotationMatrix};
 pub use index::MatrixIndex;
 pub use kernels::{FactorizationScalar, MatrixScalar, ReductionScalar};
-pub use num::{AsPrimitive, Float, One, Real, Zero};
+pub use num::{hypot_f32, AsPrimitive, Float, One, Real, Zero};
 pub use ops::{matmul_view_into, matvec_view, matvec_view_into};
 pub use sparse::{
     CscError, SparseCholeskyError, StaticCscCholesky, StaticCscCholeskyPattern, StaticCscLdlt,

@@ -166,6 +166,25 @@ impl<const N: usize, const C: usize> Factor<N, C> {
         self.storage.transpose()
     }
 
+    /// Forms the symmetric covariance of the first `columns` source columns.
+    ///
+    /// Uses compensated single-precision row products without refactorization.
+    /// Inactive columns are ignored. Non-finite active values or covariance
+    /// entries return an error; the factor is never modified.
+    pub fn covariance(&self, columns: usize) -> Result<Matrix<N, N>, NumericalError> {
+        validate_factor(self, N, columns)?;
+        let mut covariance = Matrix::zeros();
+        for row in 0..N {
+            for other in row..N {
+                let value = compensated_dot(&self[row][..columns], &self[other][..columns]);
+                check_finite(value)?;
+                covariance[(row, other)] = value;
+                covariance[(other, row)] = value;
+            }
+        }
+        Ok(covariance)
+    }
+
     /// Reduces this rectangular square-root factor to `N` columns.
     ///
     /// Right Givens rotations produce a lower-triangular `L` with
@@ -182,6 +201,18 @@ impl<const N: usize, const C: usize> Factor<N, C> {
     /// let _ = Factor::<3, 2>::zero().compress_in_place();
     /// ```
     pub fn compress_in_place(&mut self) -> Result<Matrix<N, N>, NumericalError> {
+        self.compress_columns_in_place()?;
+        Ok(Matrix::<N, N>::from_fn(|row, column| {
+            self.storage.data[row][column]
+        }))
+    }
+
+    /// Reduces the factor in its existing storage, retaining the triangular
+    /// result in the leading `N` columns without returning a second matrix.
+    ///
+    /// The same validation and failure semantics as [`Self::compress_in_place`]
+    /// apply. The remaining columns are zero after successful compression.
+    pub fn compress_columns_in_place(&mut self) -> Result<(), NumericalError> {
         const {
             assert!(C >= N, "factor compression requires at least N columns");
         }
@@ -197,7 +228,7 @@ impl<const N: usize, const C: usize> Factor<N, C> {
                 if b == 0.0 {
                     continue;
                 }
-                let norm = <f32 as Float>::hypot(a, b);
+                let norm = crate::hypot_f32(a, b);
                 check_finite(norm)?;
                 let cosine = a / norm;
                 let sine = b / norm;
@@ -211,11 +242,12 @@ impl<const N: usize, const C: usize> Factor<N, C> {
                 pivot[k] = 0.0;
             }
         }
-        let reduced = Matrix::<N, N>::from_fn(|row, column| self.storage.data[row][column]);
-        for &value in reduced.as_slice() {
-            check_finite(value)?;
+        for row in &self.storage.data {
+            for &value in &row[..N] {
+                check_finite(value)?;
+            }
         }
-        Ok(reduced)
+        Ok(())
     }
 }
 
@@ -374,20 +406,46 @@ impl<const N: usize> Udu<N> {
         columns: usize,
         result: &mut Self,
     ) -> Result<(), NumericalError> {
-        validate_factor(rows, N, columns)?;
+        Self::factor_leading_into(rows, columns, N, result)
+    }
+
+    /// Factors only the leading active rows of a padded factor workspace.
+    ///
+    /// Inactive output coordinates retain exact zero variance. Input rows
+    /// beyond `active_rows` and columns beyond `columns` are not read or changed.
+    /// The failure semantics are the same as [`Self::factor_into`].
+    pub fn factor_leading_into<const C: usize>(
+        rows: &mut Factor<N, C>,
+        columns: usize,
+        active_rows: usize,
+        result: &mut Self,
+    ) -> Result<(), NumericalError> {
+        validate_factor(rows, active_rows, columns)?;
         // A zero latent column contributes no stochastic direction. This exact
         // bound stops roundoff from creating extra pivots after all available
         // independent sources have been spanned.
-        let source_count = (0..columns)
-            .filter(|&column| rows.rows().any(|row| row[column] != 0.0))
-            .count();
+        let mut source_count = 0;
+        for column in 0..columns {
+            if rows.rows().take(active_rows).any(|row| row[column] != 0.0) {
+                if column != source_count {
+                    for row in rows.rows_mut().take(active_rows) {
+                        row[source_count] = row[column];
+                    }
+                }
+                source_count += 1;
+            }
+        }
+        for row in rows.rows_mut().take(active_rows) {
+            row[source_count..columns].fill(0.0);
+        }
+        let columns = source_count;
         result.diagonal.as_mut_slice().fill(0.0);
         result.upper.as_mut_slice().fill(0.0);
         for i in 0..N {
             result.upper[(i, i)] = 1.0;
         }
         let mut rank = 0;
-        for j in (0..N).rev() {
+        for j in (0..active_rows).rev() {
             if rank == source_count {
                 for row in rows.rows_mut().take(j + 1) {
                     row[..columns].fill(0.0);
@@ -406,12 +464,21 @@ impl<const N: usize> Udu<N> {
                 continue;
             }
             rank += 1;
+            let inverse = 1.0 / diagonal;
             let coefficients = &mut result.upper.data[j][..j];
             for (row, coefficient) in preceding.iter_mut().zip(coefficients) {
                 let active = &mut row[..columns];
                 for _ in 0..2 {
-                    let projection = compensated_dot(active, pivot) / diagonal;
+                    let cross = compensated_dot(active, pivot);
+                    let projection = if inverse.is_finite() {
+                        cross * inverse
+                    } else {
+                        cross / diagonal
+                    };
                     check_finite(projection)?;
+                    if projection == 0.0 {
+                        continue;
+                    }
                     *coefficient += projection;
                     for (value, &base) in active.iter_mut().zip(pivot) {
                         *value -= projection * base;
@@ -491,9 +558,12 @@ impl<const N: usize> Udu<N> {
         let mut result = Vector::<M>::zeros();
         for j in 0..N {
             let scale = <f32 as Float>::sqrt(self.diagonal[j]);
+            if scale == 0.0 {
+                continue;
+            }
             let column: Vector<N> = Vector::from_fn(|i, _| self.upper[(i, j)] * scale);
             for i in 0..M {
-                let projected = compensated_sum((0..N).map(|k| map[(i, k)] * column[k]));
+                let projected = compensated_sum((0..=j).map(|k| map[(i, k)] * column[k]));
                 result[i] += projected * projected;
             }
         }
@@ -640,7 +710,13 @@ impl<const N: usize> Udu<N> {
                 for k in 0..=j {
                     value += map[(i, k)] * self.upper[(k, j)];
                 }
-                factor[(i, j)] = value * <f32 as Float>::sqrt(self.diagonal[j]);
+                factor[(i, j)] = value;
+            }
+        }
+        for j in 0..N {
+            let scale = <f32 as Float>::sqrt(self.diagonal[j]);
+            for row in factor.rows_mut() {
+                row[j] *= scale;
             }
         }
         Self::from_factor_in_place(&mut factor, N)
@@ -706,7 +782,9 @@ pub fn marginal<const M: usize, const C: usize>(
         indices,
         size,
     };
-    Udu::factor_into(&mut scratch, columns, &mut result.factor)?;
+    if size != 0 {
+        Udu::factor_leading_into(&mut scratch, columns, size, &mut result.factor)?;
+    }
     Ok(result)
 }
 
@@ -786,43 +864,151 @@ pub fn condition_selected_into<const N: usize, const M: usize, const C: usize>(
     considered: &[bool; N],
     output: &mut Conditioned<N, M>,
 ) -> Result<(), NumericalError> {
+    let mut observation = *observation;
+    condition_selected_in_place_into(
+        error,
+        &mut observation,
+        residual,
+        rows,
+        columns,
+        selected,
+        considered,
+        output,
+        |_, _, _| Ok(()),
+    )
+}
+
+/// Conditions scalar innovations using caller-owned observation scratch.
+///
+/// Accepted observation rows are orthogonalized in their common source columns,
+/// preserving correlated noise. Both active factors are consumed. Statistical
+/// selection must precede this operation. Set `G` to `M` to retain the gain in
+/// original row order, or to zero when that matrix is not needed.
+///
+/// `transform` receives the mean correction, posterior error factor, and active
+/// column count before its single final UDU compression. It may apply a change
+/// of error coordinates without an intermediate factorization. With no change,
+/// pass `|_, _, _| Ok(())`. Input validation precedes writes; later errors may
+/// change scratch and output, as for [`condition_selected_into`].
+#[allow(clippy::too_many_arguments)]
+pub fn condition_selected_in_place_into<
+    const N: usize,
+    const M: usize,
+    const C: usize,
+    const G: usize,
+>(
+    error: &mut Factor<N, C>,
+    observation: &mut Factor<M, C>,
+    residual: &Vector<M>,
+    rows: usize,
+    columns: usize,
+    selected: &[bool; M],
+    considered: &[bool; N],
+    output: &mut Conditioned<N, G>,
+    transform: impl FnOnce(&Vector<N>, &mut Factor<N, C>, usize) -> Result<(), NumericalError>,
+) -> Result<(), NumericalError> {
+    const {
+        assert!(
+            G == 0 || G == M,
+            "gain width must be zero or the observation capacity"
+        );
+    }
     validate_factor(error, N, columns)?;
     validate_factor(observation, rows, columns)?;
     for &value in &residual.as_slice()[..rows] {
         check_finite(value)?;
     }
-    let selected_covariance = marginal(observation, rows, columns, selected)?;
+    // Preserve the exact rank bound before roundoff can create an additional
+    // scalar innovation after the available stochastic directions are exhausted.
+    let observations = selected[..rows].iter().filter(|&&value| value).count();
+    let sources = (0..columns)
+        .filter(|&column| (0..rows).any(|row| selected[row] && observation[row][column] != 0.0))
+        .take(observations)
+        .count();
+    if sources < observations {
+        return Err(NumericalError::Singular);
+    }
+    output.delta.as_mut_slice().fill(0.0);
     output.gain.as_mut_slice().fill(0.0);
-    if !selected_covariance.is_empty() {
-        for (state_row, source) in error.rows().enumerate() {
-            if considered[state_row] {
+    let mut combinations = Factor::<M, G>::zero();
+    let mut residual = *residual;
+    if G != 0 {
+        for row in 0..rows {
+            combinations[row][row] = 1.0;
+        }
+    }
+    for row in (0..rows).rev() {
+        if !selected[row] {
+            continue;
+        }
+        let (remaining, current) = observation.storage.data.split_at_mut(row);
+        let pivot = &current[0][..columns];
+        let variance = compensated_dot(pivot, pivot);
+        check_finite(variance)?;
+        if variance <= 0.0 {
+            if pivot.iter().any(|&value| value != 0.0) {
+                return Err(NumericalError::UnrepresentableCovariance);
+            }
+            return Err(NumericalError::Singular);
+        }
+        let inverse = 1.0 / variance;
+        for (state, source) in error.rows_mut().enumerate() {
+            if considered[state] {
                 continue;
             }
-            let mut rhs = Vector::<M>::zeros();
-            for (row, &original) in selected_covariance.indices().iter().enumerate() {
-                rhs[row] = compensated_dot(&source[..columns], &observation[original][..columns]);
-                check_finite(rhs[row])?;
+            let active = &mut source[..columns];
+            let cross = compensated_dot(active, pivot);
+            let scalar_gain = if inverse.is_finite() {
+                cross * inverse
+            } else {
+                cross / variance
+            };
+            check_finite(scalar_gain)?;
+            output.delta[state] += scalar_gain * residual[row];
+            if G != 0 {
+                for original in 0..rows {
+                    output.gain[(state, original)] += scalar_gain * combinations[row][original];
+                }
             }
-            let solved = selected_covariance
-                .factor()
-                .solve_leading(&rhs, selected_covariance.len())?;
-            for (row, &original) in selected_covariance.indices().iter().enumerate() {
-                output.gain[(state_row, original)] = solved[row];
+            if scalar_gain != 0.0 {
+                for (value, &base) in active.iter_mut().zip(pivot) {
+                    *value -= scalar_gain * base;
+                }
+            }
+        }
+        for (other, source) in remaining.iter_mut().enumerate() {
+            if !selected[other] {
+                continue;
+            }
+            let active = &mut source[..columns];
+            let mut total = 0.0;
+            for _ in 0..2 {
+                let cross = compensated_dot(active, pivot);
+                let projection = if inverse.is_finite() {
+                    cross * inverse
+                } else {
+                    cross / variance
+                };
+                check_finite(projection)?;
+                total += projection;
+                if projection != 0.0 {
+                    for (value, &base) in active.iter_mut().zip(pivot) {
+                        *value -= projection * base;
+                    }
+                }
+            }
+            residual[other] -= total * residual[row];
+            if G != 0 {
+                for original in 0..rows {
+                    combinations[other][original] -= total * combinations[row][original];
+                }
             }
         }
     }
-    for (i, source) in error.rows_mut().enumerate() {
-        output.delta[i] =
-            compensated_sum((0..rows).map(|row| output.gain[(i, row)] * residual[row]));
-        check_finite(output.delta[i])?;
-        for (column, value) in source[..columns].iter_mut().enumerate() {
-            let mut correction = 0.0;
-            for (row, observation_row) in observation.rows().take(rows).enumerate() {
-                correction += output.gain[(i, row)] * observation_row[column];
-            }
-            *value -= correction;
-        }
+    for &value in output.delta.as_slice().iter().chain(output.gain.as_slice()) {
+        check_finite(value)?;
     }
+    transform(&output.delta, error, columns)?;
     Udu::factor_into(error, columns, &mut output.covariance)
 }
 
@@ -843,7 +1029,35 @@ pub fn check_finite(value: f32) -> Result<(), NumericalError> {
 #[inline]
 pub fn compensated_dot(left: &[f32], right: &[f32]) -> f32 {
     assert_eq!(left.len(), right.len(), "dot product lengths differ");
-    compensated_sum(left.iter().zip(right).map(|(&a, &b)| a * b))
+    if left.len() < 16 {
+        return compensated_sum(left.iter().zip(right).map(|(&a, &b)| a * b));
+    }
+    let mut sums = [0.0; 4];
+    let mut corrections = [0.0; 4];
+    let mut left_chunks = left.chunks_exact(4);
+    let mut right_chunks = right.chunks_exact(4);
+    for (a, b) in left_chunks.by_ref().zip(right_chunks.by_ref()) {
+        for lane in 0..4 {
+            let term = a[lane] * b[lane] - corrections[lane];
+            let next = sums[lane] + term;
+            corrections[lane] = (next - sums[lane]) - term;
+            sums[lane] = next;
+        }
+    }
+    let lanes = (0..4).flat_map(|lane| [sums[lane], -corrections[lane]]);
+    let tail = left_chunks
+        .remainder()
+        .iter()
+        .zip(right_chunks.remainder())
+        .map(|(&a, &b)| a * b);
+    let sum = compensated_sum(lanes.chain(tail));
+    if sum.is_finite() {
+        sum
+    } else {
+        // Interleaved signed products can have a finite serial sum even when
+        // grouping one sign into a lane overflows. Retain that supported case.
+        compensated_sum(left.iter().zip(right).map(|(&a, &b)| a * b))
+    }
 }
 
 #[inline]

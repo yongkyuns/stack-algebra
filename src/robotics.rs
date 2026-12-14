@@ -692,6 +692,61 @@ pub fn left_project<T: Real>(q: Quaternion<T>, d: Quaternion<T>) -> Vector<3, T>
     ]])
 }
 
+/// Cached derivative of quaternion normalization at one finite, nonzero value.
+///
+/// Repeated directions reuse the scale, norm and unit quaternion. Scaling both
+/// the original quaternion and a direction leaves the derivative unchanged.
+#[derive(Clone, Copy, Debug)]
+pub struct QuaternionNormalization<T = f32> {
+    scale: T,
+    inverse_norm: T,
+    unit: Quaternion<T>,
+}
+
+impl<T: Real> QuaternionNormalization<T> {
+    /// Constructs a reusable derivative, rejecting zero or non-finite input.
+    #[inline]
+    pub fn new(raw: Quaternion<T>) -> Option<Self> {
+        if !raw.as_array().iter().all(|x| x.is_finite())
+            || raw.as_array().iter().all(|x| *x == T::zero())
+        {
+            return None;
+        }
+        Some(Self::from_raw(raw))
+    }
+
+    #[inline]
+    fn from_raw(raw: Quaternion<T>) -> Self {
+        let scale = raw.as_array().iter().fold(T::zero(), |a, x| a.max(x.abs()));
+        let scaled = raw / scale;
+        let norm = scaled
+            .as_array()
+            .iter()
+            .fold(T::zero(), |a, x| a + *x * *x)
+            .sqrt();
+        Self {
+            scale,
+            // Maximum-component scaling bounds the norm in [1, 2].
+            inverse_norm: T::one() / norm,
+            unit: scaled / norm,
+        }
+    }
+
+    /// Applies the derivative to a quaternion perturbation. Invalid directions
+    /// propagate through ordinary floating-point arithmetic.
+    #[inline]
+    pub fn apply(&self, direction: Quaternion<T>) -> Quaternion<T> {
+        let direction = direction / self.scale;
+        let projection = self
+            .unit
+            .as_array()
+            .iter()
+            .zip(direction.as_array())
+            .fold(T::zero(), |a, (q, d)| a + *q * *d);
+        (direction - self.unit * projection) * self.inverse_norm
+    }
+}
+
 /// Directional derivative of stable quaternion normalization.
 ///
 /// `raw` must be finite and nonzero. This unchecked arithmetic kernel is for
@@ -702,21 +757,7 @@ pub fn normalization_derivative<T: Real>(
     raw: Quaternion<T>,
     direction: Quaternion<T>,
 ) -> Quaternion<T> {
-    let scale = raw.as_array().iter().fold(T::zero(), |a, x| a.max(x.abs()));
-    let scaled = raw / scale;
-    let norm = scaled
-        .as_array()
-        .iter()
-        .fold(T::zero(), |a, x| a + *x * *x)
-        .sqrt();
-    let q = scaled / norm;
-    let d = direction / scale;
-    let qd = q
-        .as_array()
-        .iter()
-        .zip(d.as_array())
-        .fold(T::zero(), |a, (q, d)| a + *q * *d);
-    (d - q * qd) / norm
+    QuaternionNormalization::from_raw(raw).apply(direction)
 }
 
 /// Left Jacobian of the 3D rotation exponential map.
