@@ -20,12 +20,47 @@ library:
 This distinction matters because linear algebra can compile cleanly while still
 being a poor fit for a specific firmware stack or timing budget.
 
+## Math implementation and target settings
+
+`std` is the default math choice. The exported `Float` trait forwards primitive
+operations to standard floating-point methods, so square root can become a
+hardware instruction and other functions use the target's standard math
+implementation. The normal dependency graph does not enable the Rust `libm`
+crate. There is no automatic retry through a portable implementation.
+
+For a target without `std`, explicitly select
+`default-features = false, features = ["portable-math"]`. This uses Rust `libm`
+and permits its generic software implementations. A missing choice is a build
+error. If Cargo combines both features, `std` takes precedence. Other crates
+can also enable `num-traits/std` through Cargo's additive features, so a fully
+`no_std` program must keep its complete dependency graph free of `std`.
+
+Bare WebAssembly (`wasm32-unknown-unknown`) is a distinct case: it has native
+square root but no system C math library. Enable both `std` and `portable-math`
+to retain standard instruction selection while explicitly accepting software
+transcendental functions. A `std`-only build for bare WebAssembly fails with an
+explanation instead of silently accepting that runtime.
+
+The feature selects the math API. The firmware build must also set the correct
+CPU, FPU capabilities, and floating-point calling convention, and must link the
+intended C math library when the platform provides one. Standard `f64` operations
+may still need software on an MCU with only an `f32` FPU. A library function can
+also use wider intermediate values. Neither feature promises that every
+operation is one hardware instruction or that a particular library is fastest.
+
+CI checks this boundary through a separate consumer with no development
+dependencies: a missing choice fails, `std` excludes Rust `libm`, and portable
+math includes it. Release assembly must contain native x86-64 and WASM square
+root instructions for the standard path. Separate bare-metal builds exercise
+the explicit portable path. These checks verify selection and instructions;
+measure the final firmware on the board for cycle counts and code size.
+
 ## Current target checks
 
 | Target / class | Current repository check | Practical interpretation |
 | --- | --- | --- |
 | x86-64 host | Full tests, rustdoc, formatting/Clippy, benchmarks | Primary host development and measurement environment |
-| `thumbv6m-none-eabi` | `cargo check --no-default-features` | Portable core type-checks for Cortex-M0/M0+-class targets |
+| `thumbv6m-none-eabi` | `cargo check --no-default-features --features portable-math` | Portable core type-checks for Cortex-M0/M0+-class targets |
 | `thumbv7em-none-eabihf` | Cross-compile + Cortex-M4 QEMU smoke test | Representative Cortex-M4F-class execution path is exercised |
 | `riscv32imc-unknown-none-elf` | Cross-compile + RISC-V QEMU smoke test | Portable scalar path is exercised on a RISC-V32 target class |
 | `aarch64-unknown-none` | Cross-compile + AArch64 QEMU smoke test | AArch64 path and representative kernels are exercised |
@@ -111,13 +146,13 @@ substitutes for this application-level validation.
 From the repository root, examples include:
 
 ```sh
-cargo check --target thumbv7em-none-eabihf --no-default-features
+cargo check --target thumbv7em-none-eabihf --no-default-features --features portable-math
 qemu-tests/run_cortex_m.sh
 
-cargo check --target riscv32imc-unknown-none-elf --no-default-features
+cargo check --target riscv32imc-unknown-none-elf --no-default-features --features portable-math
 qemu-tests/run_riscv32.sh
 
-cargo check --target aarch64-unknown-none --no-default-features
+cargo check --target aarch64-unknown-none --no-default-features --features portable-math
 qemu-tests/run_aarch64.sh
 ```
 

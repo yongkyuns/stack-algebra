@@ -2,8 +2,8 @@ use stack_algebra::{mat, Matrix};
 
 #[test]
 fn scalar_left_products_preserve_shape_precision_and_signed_zero() {
-    let single = mat![f32 => 2.0, -4.0, 0.0; 8.0, -16.0, -0.0];
-    let expected = mat![f32 => 1.0, -2.0, 0.0; 4.0, -8.0, -0.0];
+    let single = mat![2.0_f32, -4.0, 0.0; 8.0, -16.0, -0.0];
+    let expected = mat![1.0_f32, -2.0, 0.0; 4.0, -8.0, -0.0];
     let borrowed: Matrix<2, 3> = 0.5 * &single;
     let owned: Matrix<2, 3> = 0.5 * single;
     for actual in [borrowed, owned] {
@@ -12,8 +12,8 @@ fn scalar_left_products_preserve_shape_precision_and_signed_zero() {
     }
 
     // Preserve precision that would be lost by a conversion through f32.
-    let double = mat![f64 => 1.0 + f64::EPSILON, -0.0; 3.0, 5.0; 7.0, 9.0];
-    let expected = mat![f64 => 2.0 + 2.0 * f64::EPSILON, -0.0; 6.0, 10.0; 14.0, 18.0];
+    let double = mat![1.0_f64 + f64::EPSILON, -0.0; 3.0, 5.0; 7.0, 9.0];
+    let expected = mat![2.0_f64 + 2.0 * f64::EPSILON, -0.0; 6.0, 10.0; 14.0, 18.0];
     let borrowed: Matrix<3, 2, f64> = 2.0 * &double;
     let owned: Matrix<3, 2, f64> = 2.0 * double;
     for actual in [borrowed, owned] {

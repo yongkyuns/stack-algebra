@@ -17,7 +17,7 @@ resource-sparse = []
 resource-block-sparse = []
 
 [dependencies]
-stack-algebra = { path = ".." }
+stack-algebra = { path = "..", default-features = false, features = ["portable-math"] }
 
 [target.'cfg(target_arch = "arm")'.dependencies]
 cortex-m = { version = "0.7", optional = true }

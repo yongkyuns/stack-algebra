@@ -24,9 +24,9 @@ setup, or external C++ library is needed to execute the Rust programs.
 ```sh
 git clone https://github.com/yongkyuns/stack-algebra.git
 cd stack-algebra
-cargo run --example recursive_least_squares --no-default-features
-cargo run --example mapped_least_squares --no-default-features
-cargo run --example kalman_1d --no-default-features
+cargo run --example recursive_least_squares --no-default-features --features portable-math
+cargo run --example mapped_least_squares --no-default-features --features portable-math
+cargo run --example kalman_1d --no-default-features --features portable-math
 ```
 
 Use an existing checkout instead of cloning again when appropriate. Run the

@@ -9,7 +9,7 @@ default = ["eigen-compare"]
 eigen-compare = []
 
 [dependencies]
-stack-algebra = { path = "../..", default-features = false, features = ["robotics"] }
+stack-algebra = { path = "../..", default-features = false, features = ["std", "robotics"] }
 
 [dev-dependencies]
 criterion = "0.8"

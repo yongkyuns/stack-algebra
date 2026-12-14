@@ -48,13 +48,43 @@ stack-algebra = { git = "https://github.com/yongkyuns/stack-algebra", branch = "
 
 For reproducible builds, replace `branch = "main"` with an exact `rev = "<commit>"` once you have selected the revision you want to consume.
 
+### Choose the math implementation
+
+The default `std` feature uses Rust's standard floating-point methods, including
+compiler instructions and the math library linked for the platform. It does not
+enable the Rust `libm` crate. Select the portable implementation explicitly when
+building without `std`:
+
+```toml
+stack-algebra = { git = "https://github.com/yongkyuns/stack-algebra", branch = "main", default-features = false, features = ["portable-math"] }
+```
+
+| Configuration | Math implementation |
+| --- | --- |
+| Default, or `features = ["std"]` | Standard floating-point methods |
+| `default-features = false, features = ["portable-math"]` | Rust `libm`, usable without `std` |
+| Both features | Standard methods take precedence; portable math is explicitly permitted |
+| Neither feature | Build error; no implementation is chosen silently |
+
+Bare WebAssembly (`wasm32-unknown-unknown`) requires `portable-math` even with
+`std`, because it has no system C math library for transcendental functions.
+Keep both features to retain native square root while permitting that software
+math. The browser configuration is therefore `features = ["portable-math"]`
+with default features left enabled.
+
+Matrix storage and algorithms remain allocation-free in either configuration.
+The application controls its CPU/FPU flags, floating-point ABI, and linked
+platform library. Selecting `std` guarantees which API is used; instruction and
+library support still depend on the target. See [Platforms and embedded
+use](docs/targets.md#math-implementation-and-target-settings) for the checks.
+
 A minimal solver example is:
 
 ```rust
 use stack_algebra::mat;
 
-let a = mat![f64 => 4.0, 1.0; 1.0, 3.0];
-let b = mat![f64 => 1.0; 2.0];
+let a = mat![4.0_f64, 1.0; 1.0, 3.0];
+let b = mat![1.0_f64; 2.0];
 let factor = a.try_cholesky().expect("positive definite");
 let x = factor.solve(&b);
 assert!((a * x - b).norm() < 1.0e-12);
@@ -67,11 +97,11 @@ Eigen differential tests live in the non-published `tools/eigen-harness` package
 ```rust
 use stack_algebra::{diag, eye, mat, vector, zeros, MatrixBuf};
 
-let a = mat![f32 =>
-    1.0, 2.0, 3.0;
+let a = mat![
+    1.0_f32, 2.0, 3.0;
     4.0, 5.0, 6.0;
 ];
-let x = vector![f32 => 1.0; 2.0; 3.0];
+let x = vector![1.0_f32; 2.0; 3.0];
 let y = a * x;
 assert_eq!(y, vector![14.0; 32.0]);
 
@@ -85,13 +115,15 @@ let mut bounded = MatrixBuf::<6, 6, f32>::new(3, 3).unwrap();
 bounded.resize_zeroed(4, 4).unwrap();
 ```
 
-`mat!` and `matrix!` are equivalent. Dimensions come from the entries, and a
-`Scalar =>` prefix selects precision without repeating dimensions or converting
-values. A typed entry or surrounding type can also select the scalar; otherwise
-Rust defaults float literals to `f64`. Existing `diag!`, `zeros!(rows, columns)`,
-`ones!(rows, columns)`, and `eye!(n)` defaults remain `f32`. Use
-`diag![f64 => 0.1, 0.2]` or `diag![0.1; 8]` for another precision or a repeated
-diagonal. `zeros!()`, `ones!()`, and `eye!()` infer their full type from use.
+`mat!` and `matrix!` are equivalent. Like Rust arrays and `vec!`, literal
+constructors infer one scalar type from all entries and the surrounding code.
+A suffix on any entry or a typed destination selects precision without casting
+values. Without context, floating-point literals default to `f64` and integers
+to `i32`. Both `diag![0.1_f32, 0.2]` and `diag![0.1_f32; 8]` use `f32`.
+
+The shaped `zeros!(rows, columns)`, `ones!(rows, columns)`, and `eye!(n)` forms
+retain their `f32` defaults. `zeros!()`, `ones!()`, and `eye!()` infer their full
+type from use.
 
 These constructors produce the same fixed-size `Matrix` values used by the
 explicit API. Shape errors and mixed scalar types remain compile-time errors;

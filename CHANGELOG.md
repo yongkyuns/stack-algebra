@@ -41,6 +41,18 @@ Rust 1.87 remains the minimum supported version.
 
 ### Changed
 
+- Literal constructors `mat!` / `matrix!`, `vector!`, and `diag!` use ordinary
+  Rust type inference from values or surrounding code, without a scalar-prefix
+  syntax. `diag!` no longer forces `f32`: unconstrained floating-point literals
+  default to `f64` and integer literals to `i32`. A typed value or destination
+  selects precision; mixed explicit scalar types remain compile-time errors.
+- Math selection is explicit. `std` is now the default and no longer enables
+  the Rust `libm` dependency. Bare-metal consumers must use
+  `default-features = false, features = ["portable-math"]`; selecting neither
+  implementation is a build error. `std` takes precedence when both features
+  are enabled. Bare WebAssembly also requires explicit `portable-math`
+  permission for its software math runtime; retaining `std` keeps native
+  square-root instructions. Existing `no_std` consumers must update features.
 - The active-covariance methods `Udu::solve_leading` and
   `mahalanobis_leading` are deprecated. Call the corresponding `Marginal` methods
   with entries compacted into `indices()` order. Full `Udu::solve` and the
@@ -73,10 +85,9 @@ This section prepares the stable `0.3.0` release; no publication date or release
 
 ### Added
 
-- `mat!` shorthand and optional `Scalar =>` selection in matrix/vector literals,
-  arbitrary-length and repeated `diag!` literals, `Matrix::from_diagonal`, and
-  context-inferred `zeros!()`, `ones!()`, and `eye!()`. Existing constructor
-  defaults remain unchanged; all forms use the same fixed-size inline storage.
+- `mat!` shorthand, arbitrary-length and repeated `diag!` literals,
+  `Matrix::from_diagonal`, and context-inferred `zeros!()`, `ones!()`, and
+  `eye!()`. All forms use the same fixed-size inline storage.
 - Rust 1.87 minimum-supported-Rust-version declaration and CI gate.
 - Executable estimation, mapped least-squares, and embedded resource-budget examples.
 - Guarded manual release workflow with version verification, package validation, and optional crates.io publication.

@@ -6,7 +6,7 @@ quaternions, frame-aware vectors and points, rotations, and their derivatives:
 
 ```toml
 [dependencies]
-stack-algebra = { git = "https://github.com/yongkyuns/stack-algebra", rev = "<selected-commit>", default-features = false, features = ["robotics"] }
+stack-algebra = { git = "https://github.com/yongkyuns/stack-algebra", rev = "<selected-commit>", default-features = false, features = ["portable-math", "robotics"] }
 ```
 
 The `0.4` source API is under development. The feature adds no dependencies;
@@ -17,8 +17,8 @@ both the core and robotics types support `no_std` without an allocator.
 ```rust
 use stack_algebra::{diag, mat, vector};
 
-let a = mat![f32 => 1.0, 2.0, 3.0; 0.0, 1.0, 0.0; 0.0, 0.0, 1.0];
-let mut v = vector![f32 => 1.0; 2.0; 3.0];
+let a = mat![1.0_f32, 2.0, 3.0; 0.0, 1.0, 0.0; 0.0, 0.0, 1.0];
+let mut v = vector![1.0_f32; 2.0; 3.0];
 v.x += 0.5;
 let y = a * v;
 let covariance = a * diag![0.1, 0.2, 0.3] * a.T();
@@ -84,8 +84,8 @@ Column-vector segments borrow the original elements directly:
 
 ```rust
 use stack_algebra::vector;
-let mut state = vector![f32 => 10.0; 20.0; 30.0; 1.0; 2.0; 3.0];
-let delta = vector![f32 => 0.2; 0.4; 0.6];
+let mut state = vector![10.0_f32; 20.0; 30.0; 1.0; 2.0; 3.0];
+let delta = vector![0.2_f32; 0.4; 0.6];
 *state.segment_mut_at::<3, 3>() += 0.5 * &delta;
 assert_eq!(state.segment_at::<3, 3>().x, 1.1);
 ```

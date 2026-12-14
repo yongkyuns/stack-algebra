@@ -16,19 +16,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - run: cargo check
-      - run: cargo check --no-default-features
-      - name: Verify ordinary consumers exclude Eigen build tooling
+      - run: cargo check --no-default-features --features portable-math
+      - name: Verify math implementation, instructions, and core dependencies
         run: sh scripts/check_core_dependency_boundary.sh
       - name: Run representative examples
         run: |
-          cargo run --example kalman_1d --no-default-features
-          cargo run --example mapped_least_squares --no-default-features
-          cargo run --example embedded_resource_budget --no-default-features
+          cargo run --example kalman_1d --no-default-features --features portable-math
+          cargo run --example mapped_least_squares --no-default-features --features portable-math
+          cargo run --example embedded_resource_budget --no-default-features --features portable-math
       - name: Test teaching examples with std and optimized no_std library
         run: |
           cargo test --features std --test kalman_1d --test mapped_least_squares
-          cargo test --release --no-default-features --test kalman_1d --test mapped_least_squares
+          cargo test --release --no-default-features --features portable-math --test kalman_1d --test mapped_least_squares
       - name: Check benchmark script syntax
         run: |
           sh -n scripts/run_release_benchmarks.sh
@@ -68,22 +70,22 @@ jobs:
       - name: Run library and integration tests through selected backend
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
-        run: cargo test --no-default-features --lib --tests
+        run: cargo test --no-default-features --features portable-math --lib --tests
       - name: Check scalar hooks and matrix and sparse storage in release mode
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
         run: >-
-          cargo test --release --no-default-features
+          cargo test --release --no-default-features --features portable-math
           --test scalar_hook_contracts --test no_std_scalar --test components --test matrix_storage --test sparse_reuse_contracts
           --test sparse_empty --test sparse_permutation_contracts
       - name: Check internal sparse pattern validation in release mode
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
-        run: cargo test --release --no-default-features --lib sparse::storage::empty_pattern_tests
+        run: cargo test --release --no-default-features --features portable-math --lib sparse::storage::empty_pattern_tests
       - name: Check exact sparse reuse validation in release mode
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
-        run: cargo test --release --no-default-features --lib sparse::cholesky::reuse_validation_tests
+        run: cargo test --release --no-default-features --features portable-math --lib sparse::cholesky::reuse_validation_tests
 
   msrv:
     name: MSRV 1.87
@@ -91,9 +93,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.87.0
-      - run: cargo check --lib --no-default-features
+      - run: cargo check --lib --no-default-features --features portable-math
       - run: cargo check --lib --features std,robotics
-      - run: cargo check --lib --no-default-features --features robotics
+      - run: cargo check --lib --no-default-features --features portable-math,robotics
 
   core-tests:
     name: Core tests
@@ -101,7 +103,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --no-default-features --lib --tests
+      - run: cargo test --lib --tests
+      - run: cargo test --no-default-features --features portable-math --lib --tests
 
   robotics:
     name: Robotics and covariance contracts
@@ -111,15 +114,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: thumbv6m-none-eabi,thumbv7em-none-eabihf,wasm32-unknown-unknown
-      - run: cargo test --no-default-features --features robotics --lib --tests
+      - run: cargo test --no-default-features --features portable-math,robotics --lib --tests
       - name: Test robotics and covariance with the standard library
         run: >-
           cargo test --no-default-features --features std,robotics --lib
-          --test robotics --test covariance --test components --test no_std_scalar
-      - run: cargo test --no-default-features --features robotics --doc
-      - run: cargo check --lib --no-default-features --features robotics --target thumbv6m-none-eabi
-      - run: cargo check --lib --no-default-features --features robotics --target thumbv7em-none-eabihf
-      - run: cargo check --lib --no-default-features --features robotics --target wasm32-unknown-unknown
+          --test robotics --test covariance --test sequential_covariance
+          --test trailing_support --test components --test no_std_scalar
+      - name: Check covariance regressions in optimized single precision
+        run: >-
+          cargo test --release --no-default-features --features portable-math
+          --test covariance --test sequential_covariance --test trailing_support
+      - run: cargo test --no-default-features --features portable-math,robotics --doc
+      - run: cargo check --lib --no-default-features --features portable-math,robotics --target thumbv6m-none-eabi
+      - run: cargo check --lib --no-default-features --features portable-math,robotics --target thumbv7em-none-eabihf
+      - run: cargo check --lib --no-default-features --features portable-math,robotics --target wasm32-unknown-unknown
 
   eigen-oracle:
     name: Eigen oracle
@@ -167,11 +175,11 @@ jobs:
           qemu-system-aarch64 --version
       - run: rustup component add llvm-tools-preview
       - run: cargo install cargo-binutils --locked
-      - run: cargo check --target thumbv6m-none-eabi --no-default-features
-      - run: cargo check --target thumbv7em-none-eabihf --no-default-features
-      - run: cargo check --target riscv32imc-unknown-none-elf --no-default-features
-      - run: cargo check --target aarch64-unknown-none --no-default-features
-      - run: cargo check --target wasm32-unknown-unknown --no-default-features
+      - run: cargo check --target thumbv6m-none-eabi --no-default-features --features portable-math
+      - run: cargo check --target thumbv7em-none-eabihf --no-default-features --features portable-math
+      - run: cargo check --target riscv32imc-unknown-none-elf --no-default-features --features portable-math
+      - run: cargo check --target aarch64-unknown-none --no-default-features --features portable-math
+      - run: cargo check --target wasm32-unknown-unknown --no-default-features --features portable-math
       - run: qemu-tests/run_cortex_m.sh
       - run: qemu-tests/run_riscv32.sh
       - run: qemu-tests/run_aarch64.sh
@@ -205,10 +213,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --no-default-features --lib --tests
+      - run: cargo test --no-default-features --features portable-math --lib --tests
       - name: Test robotics with native ARM64 kernels
-        run: cargo test --no-default-features --features robotics --lib --test robotics --test covariance
-      - run: cargo test --no-default-features --doc
+        run: cargo test --no-default-features --features portable-math,robotics --lib --test robotics --test covariance
+      - run: cargo test --no-default-features --features portable-math --doc
 
   fmt:
     name: Format
@@ -241,7 +249,7 @@ jobs:
           components: miri
       - run: cargo miri setup
       - run: >-
-          cargo miri test --no-default-features
+          cargo miri test --no-default-features --features portable-math
           --test matrix_storage
           --test components
           --test no_std_scalar
@@ -260,18 +268,18 @@ jobs:
           # Keep all memory/aliasing checks; only omit Miri's synthetic error
           # on imprecise transcendental operations used in accuracy assertions.
           MIRIFLAGS: -Zmiri-no-extra-rounding-error
-        run: cargo miri test --no-default-features --features robotics --test robotics -- --test-threads=1
+        run: cargo miri test --no-default-features --features portable-math,robotics --test robotics -- --test-threads=1
       - name: Check covariance factor block views with Miri
         run: >-
-          cargo miri test --no-default-features --test covariance
+          cargo miri test --no-default-features --features portable-math --test covariance
           workspace_preserves_inactive_columns_and_rejects_before_writes
           -- --test-threads=1
       - name: Check internal sparse pattern validation with Miri
         run: >-
-          cargo miri test --no-default-features --lib
+          cargo miri test --no-default-features --features portable-math --lib
           sparse::storage::empty_pattern_tests -- --test-threads=1
       - name: Check exhaustive small sparse layouts with Miri
         run: >-
-          cargo miri test --no-default-features --lib
+          cargo miri test --no-default-features --features portable-math --lib
           sparse::cholesky::reuse_validation_tests::exhaustive_2x2_layout_contracts
           -- --test-threads=1

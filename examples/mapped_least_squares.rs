@@ -4,7 +4,7 @@
 //! generates the observations but is never passed to the fitting helper. This
 //! unweighted fit treats x as known and minimizes squared errors in y.
 //!
-//! Run: `cargo run --example mapped_least_squares --no-default-features`.
+//! Run: `cargo run --example mapped_least_squares --no-default-features --features portable-math`.
 //! The host executable uses std for printing; the algebra uses the no_std core.
 //! `-- --csv` exports observations and diagnostics; `-- --curve-csv` exports
 //! the fitted and synthetic reference curves evaluated by Rust on a dense grid.

@@ -8,7 +8,7 @@ from a stream using **recursive least squares (RLS)** with fixed-size storage.
 Run the complete host example from your repository checkout:
 
 ```sh
-cargo run --example recursive_least_squares --no-default-features
+cargo run --example recursive_least_squares --no-default-features --features portable-math
 ```
 
 The final estimate below is produced by that Rust program. The observations,
@@ -231,9 +231,9 @@ measurement validity, and hardware floating-point behavior in your application.
 ## Reproduce and verify
 
 ```sh
-cargo test --no-default-features --test recursive_least_squares
+cargo test --no-default-features --features portable-math --test recursive_least_squares
 cargo test --features std --test recursive_least_squares
-cargo test --release --no-default-features --test recursive_least_squares
+cargo test --release --no-default-features --features portable-math --test recursive_least_squares
 python3 scripts/generate_rls_assets.py
 python3 scripts/generate_rls_assets.py --check
 ./scripts/build_docs.sh

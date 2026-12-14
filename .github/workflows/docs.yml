@@ -45,9 +45,9 @@ jobs:
 
       - name: Test numerical tutorial helpers
         run: |
-          cargo test --no-default-features --test kalman_1d --test mapped_least_squares --test recursive_least_squares
+          cargo test --no-default-features --features portable-math --test kalman_1d --test mapped_least_squares --test recursive_least_squares
           cargo test --features std --test recursive_least_squares
-          cargo test --release --no-default-features --test recursive_least_squares
+          cargo test --release --no-default-features --features portable-math --test recursive_least_squares
 
       - name: Compile the same RLS helper without std or alloc for Cortex-M
         run: cargo check --manifest-path tools/rls-no-std-check/Cargo.toml --target thumbv7em-none-eabihf

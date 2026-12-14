@@ -34,12 +34,12 @@ fn normalization_handles_unrepresentable_norms_and_subnormals() {
         matrix![0.5_f64, -0.5; 0.5, 0.5]
     );
 
-    let small_f32 = vector![f32 => f32::from_bits(1); f32::from_bits(2); -f32::from_bits(2)];
+    let small_f32 = vector![f32::from_bits(1); f32::from_bits(2); -f32::from_bits(2)];
     let unit_f32 = small_f32.try_normalize().unwrap();
     assert!((unit_f32 - vector![1.0_f32 / 3.0; 2.0 / 3.0; -2.0 / 3.0]).norm() < 1e-7);
     assert!((unit_f32.norm() - 1.0).abs() < 1e-7);
 
-    let small_f64 = vector![f64 => f64::from_bits(1); f64::from_bits(2); -f64::from_bits(2)];
+    let small_f64 = vector![f64::from_bits(1); f64::from_bits(2); -f64::from_bits(2)];
     let unit_f64 = small_f64.try_normalize().unwrap();
     assert!((unit_f64 - vector![1.0_f64 / 3.0; 2.0 / 3.0; -2.0 / 3.0]).norm() < 1e-15);
     assert!((unit_f64.norm() - 1.0).abs() < 1e-15);
@@ -152,7 +152,7 @@ fn checked_solve_rejects_factor_and_result_overflow() {
         Err(DecompositionError::NonFinite)
     );
 
-    let tiny = matrix![f32 => f32::from_bits(1)];
+    let tiny = matrix![f32::from_bits(1)];
     let factor = tiny.try_partial_piv_lu().unwrap();
     assert_eq!(
         tiny.try_solve(&vector![1.0_f32]),
