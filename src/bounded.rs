@@ -211,10 +211,10 @@ where
         self.validate_shape(rows, columns)?;
         let old_rows = self.rows;
         let old_columns = self.columns;
-        for column in 0..columns {
-            for row in 0..rows {
+        for (column, values) in self.data.iter_mut().enumerate().take(columns) {
+            for (row, entry) in values.iter_mut().enumerate().take(rows) {
                 if row >= old_rows || column >= old_columns {
-                    self.data[column][row] = value;
+                    *entry = value;
                 }
             }
         }

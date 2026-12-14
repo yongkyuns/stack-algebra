@@ -158,8 +158,8 @@ impl<const N: usize, const MAX_L_NNZ: usize> StaticCscCholeskyPattern<N, MAX_L_N
         matrix: &StaticCscMatrix<N, N, MAX_A_NNZ, T>,
     ) {
         let matrix_pattern = matrix.pattern();
-        for column in 0..N {
-            self.input_diagonal_indices[column] = matrix_pattern
+        for (column, diagonal) in self.input_diagonal_indices.iter_mut().enumerate() {
+            *diagonal = matrix_pattern
                 .entry_index(column, column)
                 .map(|index| index as u32)
                 .unwrap_or(u32::MAX);

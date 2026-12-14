@@ -8,6 +8,10 @@ This section prepares the stable `0.3.0` release; no publication date or release
 
 ### Added
 
+- `mat!` shorthand and optional `Scalar =>` selection in matrix/vector literals,
+  arbitrary-length and repeated `diag!` literals, `Matrix::from_diagonal`, and
+  context-inferred `zeros!()`, `ones!()`, and `eye!()`. Existing constructor
+  defaults remain unchanged; all forms use the same fixed-size inline storage.
 - Rust 1.87 minimum-supported-Rust-version declaration and CI gate.
 - Executable estimation, mapped least-squares, and embedded resource-budget examples.
 - Guarded manual release workflow with version verification, package validation, and optional crates.io publication.
@@ -17,6 +21,8 @@ This section prepares the stable `0.3.0` release; no publication date or release
 
 ### Fixed
 
+- Matrix literals reject both shorter and longer rows at compile time, including
+  extra entries that the previous literal parser silently discarded.
 - Matrix storage and row views handle empty dimensions, zero-sized values, length overflow, and partially initialized iterator collection without invalid pointer arithmetic or leaked initialized values.
 - `f32`/`f64` norms avoid premature square overflow and subnormal underflow for extreme finite inputs.
 - Zero-column sparse patterns reject hidden entries, while empty sparse analysis, factorization, recomputation, and solves remain valid.

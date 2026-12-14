@@ -40,5 +40,6 @@ output=$(timeout 10 qemu-system-aarch64 \
   -M virt \
   -cpu cortex-a53 \
   -nographic \
+  -nic none \
   -kernel "$image" 2>&1 || true)
 printf '%s\n' "$output" | sh "$repo_root/qemu-tests/check_stack_usage.sh" aarch64

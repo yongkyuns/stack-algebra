@@ -10,16 +10,27 @@
 //! # Quick start
 //!
 //! ```
-//! use stack_algebra::{matrix, Matrix};
+//! use stack_algebra::{diag, mat, Matrix};
 //!
-//! let lhs: Matrix<2, 3, f32> = matrix![1.0, 2.0, 3.0; 4.0, 5.0, 6.0];
-//! let rhs: Matrix<3, 1, f32> = matrix![1.0; 0.0; -1.0];
+//! let lhs = mat![f32 => 1.0, 2.0, 3.0; 4.0, 5.0, 6.0];
+//! let rhs = mat![f32 => 1.0; 0.0; -1.0];
 //! let product = lhs * rhs;
-//! assert_eq!(product, matrix![-2.0; -2.0]);
+//! assert_eq!(product, mat![-2.0; -2.0]);
+//!
+//! let noise = diag![0.1; 3];
+//! assert_eq!(noise[(2, 2)], 0.1_f32);
 //!
 //! let precise: Matrix<2, 2, f64> = Matrix::eye();
 //! assert_eq!(precise[(0, 0)], 1.0);
 //! ```
+//!
+//! [`mat!`] is a short form of [`matrix!`]. Both infer dimensions from the
+//! entries. Select precision once with `f32 =>` or `f64 =>`, a typed entry, or
+//! the surrounding code. Unconstrained float literals follow Rust's `f64`
+//! default; the default scalar on the `Matrix` type does not change that.
+//! [`diag!`] and the shaped [`zeros!`], [`ones!`], and [`eye!`] forms retain
+//! their `f32` defaults. Empty `zeros!()`, `ones!()`, and `eye!()` invocations
+//! infer the complete matrix type from their use.
 //!
 //! Matrix values are column-major, matching common numerical and Eigen-style
 //! kernels. Use `from_rows` for readable row-major literals, `from_columns`

@@ -7,12 +7,14 @@ use neon::{NeonMatmul, NeonReduction};
 
 #[inline]
 fn primitive_mul_add_f32(lhs: f32, rhs: f32, addend: f32) -> f32 {
-    f32::mul_add(lhs, rhs, addend)
+    // Keep fused semantics in both std and no_std without resolving back to
+    // this module's MatrixScalar implementation.
+    <f32 as num_traits::Float>::mul_add(lhs, rhs, addend)
 }
 
 #[inline]
 fn primitive_mul_add_f64(lhs: f64, rhs: f64, addend: f64) -> f64 {
-    f64::mul_add(lhs, rhs, addend)
+    <f64 as num_traits::Float>::mul_add(lhs, rhs, addend)
 }
 
 macro_rules! impl_neon_scalar {

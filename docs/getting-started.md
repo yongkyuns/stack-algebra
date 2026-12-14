@@ -21,58 +21,100 @@ has already occurred. See the [release process](releasing.md) for its gates.
 The default crate is `no_std`. The fixed-size core stores data inline and does
 not require heap allocation.
 
-## Understand the matrix type
-
-The primary dense type is:
-
-```text
-Matrix<ROWS, COLS, Scalar>
-```
-
-`ROWS` and `COLS` are compile-time constants. The scalar type is usually `f32`
-or `f64`.
-
-```rust
-use stack_algebra::{matrix, Matrix};
-
-let state: Matrix<3, 1, f32> = matrix![1.0; 2.0; 3.0];
-let covariance: Matrix<3, 3, f64> = Matrix::eye();
-let state_f64: Matrix<3, 1, f64> = state.cast();
-```
-
-Shape mismatches are rejected by the compiler. Mixed `f32`/`f64` expressions
-are also explicit: cast when you intentionally cross a precision boundary.
-
-Common aliases such as `Vector`, `RowVector`, `Matrix2`, `Matrix3`, and
-`Matrix4` reduce repeated type parameters. Aliases ending in `f` and `d` select
-`f32` and `f64`, respectively.
-
 ## Construct and combine matrices
 
-The convenience macros cover common fixed-size values:
+Write the values and let Rust infer the dimensions. Commas separate columns;
+semicolons separate rows:
 
 ```rust
-use stack_algebra::{eye, matrix, vector, zeros};
+use stack_algebra::{diag, mat, vector};
 
-let a = matrix![
-    1.0_f32, 2.0;
-    3.0,     4.0;
+let dt = 0.01_f32;
+let transition = mat![
+    1.0, dt;
+    0.0, 1.0;
 ];
-let x = vector![5.0_f32; 6.0];
-let y = a * x;
-let identity = eye!(2);
-let scratch = zeros!(2, 2);
+let state = vector![f32 => 10.0; 2.0];
+let covariance = diag![1.0, 0.1];
+let process_noise = diag![0.001, 0.0001];
+
+let predicted_state = transition * state;
+let predicted_covariance = transition * covariance * transition.T() + process_noise;
 ```
 
-For code that runs repeatedly, prefer explicit output reuse when it avoids
-unnecessary copies:
+`transition` is a `Matrix<2, 2, f32>` because its shape comes from the entries
+and `dt` supplies the scalar type. `mat!` and `matrix!` are equivalent; either
+accepts `f32 =>` or `f64 =>` to select precision once for the whole literal.
+`vector!` uses the same syntax: semicolons make a column vector, commas a row
+vector. `T()` returns a transposed copy.
+
+| Construction | Example | Type selection |
+| --- | --- | --- |
+| Matrix literal | `mat![f32 => 1.0, 2.0; 3.0, 4.0]` | Shape from entries, scalar from prefix |
+| Inferred matrix | `mat![1.0, dt; 0.0, 1.0]` | Shape from entries, scalar from values or use |
+| Diagonal values | `diag![0.1, 0.2, 0.3]` | Square dimension from value count, `f32` |
+| Typed diagonal | `diag![f64 => 0.1, 0.2, 0.3]` | Square dimension from value count, selected scalar |
+| Repeated diagonal | `diag![0.1; 8]` | Fixed `8`-by-`8`, `f32`; typed prefix also supported |
+| Existing diagonal array | `Matrix::from_diagonal(values)` | Dimensions and scalar from the array |
+| Zero or one fill | `zeros!(2, 3)`, `ones!(2, 3, f64)` | Fixed dimensions, `f32` unless selected |
+| Identity | `eye!(3)`, `eye!(3, f64)` | Fixed square dimension, `f32` unless selected |
+| Fully inferred fill | `zeros!()`, `ones!()`, `eye!()` | Dimensions and scalar from destination or use |
+
+All dimension arguments are compile-time constants. Diagonal literals accept
+any fixed number of values, including one; they create a dense square matrix
+with zero off-diagonal entries. `diag![value; N]` evaluates `value` once, then
+copies it to the `N` diagonal entries.
+
+### Choose precision once
+
+Literal macros follow Rust's type inference. An unconstrained
+`mat![1.0, 2.0]` is `f64`, even though the `Matrix` type defaults to `f32`.
+For embedded work, a `f32 =>` prefix, an `f32` variable, or a typed destination
+makes the intended precision clear. The existing defaults for `diag!` and
+shaped `zeros!`, `ones!`, and `eye!` remain `f32`.
+
+The prefix checks types; it does not cast values or allow mixed `f32`/`f64`
+arithmetic. Use `Matrix::cast` when you intentionally cross a precision
+boundary.
+
+### Reuse output storage
+
+Operators return fixed-size values and may use temporary matrices. They do
+not allocate storage on the heap. For a loop where temporary storage matters,
+reuse output with the existing `*_into` methods:
 
 ```rust
-use stack_algebra::Matrix;
+use stack_algebra::{mat, zeros};
 
-let mut product = Matrix::<2, 2, f32>::zeros();
-a.mul_into(&identity, &mut product);
+let a = mat![f32 => 1.0, 2.0; 3.0, 4.0];
+let mut product = zeros!();
+a.mul_into(&a, &mut product); // Infers Matrix<2, 2, f32> for product.
 ```
+
+Inference needs enough surrounding code to determine the type. A standalone
+`let output = zeros!();` without a typed use is ambiguous.
+
+## Name types at interfaces
+
+The underlying type remains `Matrix<ROWS, COLS, Scalar>`. Dimensions are
+compile-time constants, so every expression still checks shapes before the
+program runs. Use explicit types for fields and function signatures; local
+calculations can usually infer them:
+
+```rust
+use stack_algebra::{mat, Matrix, Vector};
+
+fn predict(transition: &Matrix<2, 2>, state: &Vector<2>) -> Vector<2> {
+    transition * state
+}
+
+let transition = mat![1.0, 0.01; 0.0, 1.0];
+let state = mat![10.0; 2.0];
+let next = predict(&transition, &state); // The signature selects f32.
+```
+
+`Vector`, `RowVector`, `Matrix2`, `Matrix3`, and `Matrix4` reduce repeated type
+parameters. Aliases ending in `f` and `d` select `f32` and `f64`, respectively.
 
 ## Choose storage by ownership and shape
 
