@@ -151,6 +151,50 @@ impl<'a, const D: usize, T: Real + MatrixScalar> UpperTriangular<'a, D, T> {
         }
     }
 
+    /// Computes a packed two-range left product with an upper-triangular factor.
+    ///
+    /// The first SPLIT columns of lhs correspond to FIRST..FIRST+SPLIT
+    /// of the full left matrix; its remaining columns start at SECOND.
+    /// All other columns are structural zeros. All D output columns are retained.
+    #[inline]
+    pub fn premul_split_into<
+        const R: usize,
+        const K: usize,
+        const FIRST: usize,
+        const SPLIT: usize,
+        const SECOND: usize,
+    >(
+        &self,
+        lhs: &impl MatrixRead<R, K, T>,
+        output: &mut impl MatrixWrite<R, D, T>,
+    ) {
+        const {
+            assert!(SPLIT <= K);
+            assert!(FIRST <= SECOND && SPLIT <= SECOND - FIRST);
+            assert!(SECOND <= D && K - SPLIT <= D - SECOND);
+        }
+        for column in 0..D {
+            let first_count = column.saturating_add(1).saturating_sub(FIRST).min(SPLIT);
+            let second_count = column
+                .saturating_add(1)
+                .saturating_sub(SECOND)
+                .min(K - SPLIT);
+            for row in 0..R {
+                let mut value = T::zero();
+                for k in 0..first_count {
+                    value = value + *lhs.get_in_bounds(row, k) * self.matrix[(FIRST + k, column)];
+                }
+                for k in 0..second_count {
+                    value = value
+                        + *lhs.get_in_bounds(row, SPLIT + k) * self.matrix[(SECOND + k, column)];
+                }
+                *output
+                    .get_mut(row, column)
+                    .expect("output coordinate is in bounds") = value;
+            }
+        }
+    }
+
     /// Solves `U * X = B` and returns an owned solution.
     #[inline]
     pub fn solve<const P: usize>(&self, rhs: &Matrix<D, P, T>) -> Matrix<D, P, T> {
