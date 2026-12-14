@@ -1,4 +1,4 @@
-use crate::{Matrix, MatrixScalar, Real};
+use crate::{Matrix, MatrixRead, MatrixScalar, MatrixWrite, Real};
 
 const COLUMN_UPDATE_MIN_DIM: usize = 16;
 
@@ -107,6 +107,33 @@ pub struct UpperTriangular<'a, const D: usize, T> {
 }
 
 impl<'a, const D: usize, T: Real + MatrixScalar> UpperTriangular<'a, D, T> {
+    /// Computes `lhs * U` directly into a matrix-shaped output view.
+    ///
+    /// Entries below the upper triangle are ignored. Exact zero columns avoid
+    /// arithmetic while still overwriting every output entry in that column.
+    #[inline]
+    pub fn premul_into<const R: usize>(
+        &self,
+        lhs: &impl MatrixRead<R, D, T>,
+        output: &mut impl MatrixWrite<R, D, T>,
+    ) {
+        for column in 0..D {
+            let zero = (0..=column).all(|k| self.matrix[(k, column)] == T::zero());
+            for row in 0..R {
+                let mut value = T::zero();
+                if !zero {
+                    for shared in 0..=column {
+                        value =
+                            value + *lhs.get_in_bounds(row, shared) * self.matrix[(shared, column)];
+                    }
+                }
+                *output
+                    .get_mut(row, column)
+                    .expect("output coordinate is in bounds") = value;
+            }
+        }
+    }
+
     /// Solves `U * X = B` and returns an owned solution.
     #[inline]
     pub fn solve<const P: usize>(&self, rhs: &Matrix<D, P, T>) -> Matrix<D, P, T> {
