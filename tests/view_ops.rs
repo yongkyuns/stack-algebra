@@ -215,6 +215,49 @@ fn triangular_prefix_product_retains_all_output_columns() {
     let upper = matrix![2.0_f32, 1.0, 7.0; 0.0, 3.0, 8.0; 0.0, 0.0, 9.0];
     let full = matrix![1.0_f32, 2.0, 0.0; 3.0, 4.0, 0.0];
     let mut actual = Matrix::<2, 3>::zeros();
-    upper.upper_triangular().premul_prefix_into(&lhs, &mut actual);
+    upper
+        .upper_triangular()
+        .premul_prefix_into(&lhs, &mut actual);
     assert_eq!(actual, full * upper);
+}
+
+#[test]
+fn triangular_split_product_skips_disjoint_structural_zeros() {
+    let lhs = matrix![2.0_f32, 3.0; 4.0, 5.0];
+    let full = matrix![0.0_f32, 2.0, 0.0, 3.0; 0.0, 4.0, 0.0, 5.0];
+    let upper = matrix![1.0_f32, 2.0, 3.0, 4.0; 0.0, 5.0, 6.0, 7.0; 0.0, 0.0, 8.0, 9.0; 0.0, 0.0, 0.0, 10.0];
+    let mut actual = Matrix::<2, 4>::zeros();
+    upper
+        .upper_triangular()
+        .premul_split_into::<2, 2, 1, 1, 3>(&lhs, &mut actual);
+    assert_eq!(actual, full * upper);
+}
+
+#[test]
+fn bounded_marginal_matches_full_scratch() {
+    use stack_algebra::covariance::{marginal, marginal_bounded, Factor, NumericalError};
+    use stack_algebra::Vector;
+
+    let observation = Factor::<5, 5>::from_fn(|row, column| {
+        if row == column {
+            1.0
+        } else {
+            0.1 * (row + column) as f32
+        }
+    });
+    let selected = [true, false, true, false, true];
+    let full = marginal(&observation, 5, 5, &selected).unwrap();
+    let bounded = marginal_bounded::<5, 5, 3>(&observation, 5, 5, &selected).unwrap();
+    assert_eq!(full.indices(), bounded.indices());
+    assert_eq!(
+        full.mahalanobis_squared(&Vector::from_array([0.2, -0.5, 0.7, 0.0, 0.0]))
+            .unwrap(),
+        bounded
+            .mahalanobis_squared(&Vector::from_array([0.2, -0.5, 0.7]))
+            .unwrap(),
+    );
+    assert!(matches!(
+        marginal_bounded::<5, 5, 2>(&observation, 5, 5, &selected),
+        Err(NumericalError::InvalidDimension)
+    ));
 }
