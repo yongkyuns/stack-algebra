@@ -138,7 +138,7 @@ pub trait MatrixWrite<const M: usize, const N: usize, T>: MatrixRead<M, N, T> {
     /// maps always support this operation. Strided maps check their layout;
     /// custom implementations must opt in through
     /// [`has_nonoverlapping_elements`](Self::has_nonoverlapping_elements).
-    #[inline]
+    #[inline(always)]
     fn left_mul_in_place(&mut self, lhs: &impl MatrixRead<M, M, T>)
     where
         Self: Sized,
@@ -151,18 +151,7 @@ pub trait MatrixWrite<const M: usize, const N: usize, T>: MatrixRead<M, N, T> {
             self.has_nonoverlapping_elements(),
             "in-place multiplication requires a layout with known nonoverlapping elements"
         );
-        for column in 0..N {
-            let original = Vector::<M, T>::from_fn(|row, _| *self.get_in_bounds(row, column));
-            for row in 0..M {
-                let mut value = T::zero();
-                for k in 0..M {
-                    value = value + *lhs.get_in_bounds(row, k) * original[k];
-                }
-                *self
-                    .get_mut(row, column)
-                    .expect("matching output dimensions") = value;
-            }
-        }
+        left_mul_nonoverlapping(self, lhs);
     }
 
     /// Updates this matrix with `self * rhs`, retaining only one source row.
@@ -172,7 +161,7 @@ pub trait MatrixWrite<const M: usize, const N: usize, T>: MatrixRead<M, N, T> {
     /// Panics before writing if a nonempty destination does not report
     /// nonoverlapping elements. See [`left_mul_in_place`](Self::left_mul_in_place)
     /// for supported layouts and the custom-implementation contract.
-    #[inline]
+    #[inline(always)]
     fn right_mul_in_place(&mut self, rhs: &impl MatrixRead<N, N, T>)
     where
         Self: Sized,
@@ -185,18 +174,7 @@ pub trait MatrixWrite<const M: usize, const N: usize, T>: MatrixRead<M, N, T> {
             self.has_nonoverlapping_elements(),
             "in-place multiplication requires a layout with known nonoverlapping elements"
         );
-        for row in 0..M {
-            let original = Vector::<N, T>::from_fn(|column, _| *self.get_in_bounds(row, column));
-            for column in 0..N {
-                let mut value = T::zero();
-                for k in 0..N {
-                    value = value + original[k] * *rhs.get_in_bounds(k, column);
-                }
-                *self
-                    .get_mut(row, column)
-                    .expect("matching output dimensions") = value;
-            }
-        }
+        right_mul_nonoverlapping(self, rhs);
     }
 
     /// Copies a matching fixed-size view into this storage without allocating.
@@ -212,6 +190,46 @@ pub trait MatrixWrite<const M: usize, const N: usize, T>: MatrixRead<M, N, T> {
                     .get_mut(row, column)
                     .expect("matching output dimensions") = *source.get_in_bounds(row, column);
             }
+        }
+    }
+}
+
+// Keep arithmetic separate so static layout validation folds at the call site
+// without forcing the multiplication loops to be duplicated there.
+#[inline]
+fn left_mul_nonoverlapping<const M: usize, const N: usize, T: MatrixScalar>(
+    output: &mut impl MatrixWrite<M, N, T>,
+    lhs: &impl MatrixRead<M, M, T>,
+) {
+    for column in 0..N {
+        let original = Vector::<M, T>::from_fn(|row, _| *output.get_in_bounds(row, column));
+        for row in 0..M {
+            let mut value = T::zero();
+            for k in 0..M {
+                value = value + *lhs.get_in_bounds(row, k) * original[k];
+            }
+            *output
+                .get_mut(row, column)
+                .expect("matching output dimensions") = value;
+        }
+    }
+}
+
+#[inline]
+fn right_mul_nonoverlapping<const M: usize, const N: usize, T: MatrixScalar>(
+    output: &mut impl MatrixWrite<M, N, T>,
+    rhs: &impl MatrixRead<N, N, T>,
+) {
+    for row in 0..M {
+        let original = Vector::<N, T>::from_fn(|column, _| *output.get_in_bounds(row, column));
+        for column in 0..N {
+            let mut value = T::zero();
+            for k in 0..N {
+                value = value + original[k] * *rhs.get_in_bounds(k, column);
+            }
+            *output
+                .get_mut(row, column)
+                .expect("matching output dimensions") = value;
         }
     }
 }

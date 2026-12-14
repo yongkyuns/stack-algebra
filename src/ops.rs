@@ -190,7 +190,8 @@ pub fn matmul_view_into<const M: usize, const N: usize, const P: usize, T, Lhs, 
 }
 
 /// Selects the optimized owned kernel when the three layouts permit it.
-#[inline]
+// Expose fixed layout information to callers without forcing kernel inlining.
+#[inline(always)]
 pub(crate) fn mul_read_into<const M: usize, const N: usize, const P: usize, T: MatrixScalar>(
     lhs: &impl MatrixRead<M, N, T>,
     rhs: &impl MatrixRead<N, P, T>,

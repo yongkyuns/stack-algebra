@@ -117,7 +117,23 @@ impl<'a, const D: usize, T: Real + MatrixScalar> UpperTriangular<'a, D, T> {
         lhs: &impl MatrixRead<R, D, T>,
         output: &mut impl MatrixWrite<R, D, T>,
     ) {
-        self.premul_prefix_into(lhs, output);
+        // Preserve the established full-width loop. Delegating to the prefix
+        // loop increased linked Cortex-M code for existing callers.
+        for column in 0..D {
+            let zero = (0..=column).all(|k| self.matrix[(k, column)] == T::zero());
+            for row in 0..R {
+                let mut value = T::zero();
+                if !zero {
+                    for shared in 0..=column {
+                        value =
+                            value + *lhs.get_in_bounds(row, shared) * self.matrix[(shared, column)];
+                    }
+                }
+                *output
+                    .get_mut(row, column)
+                    .expect("output coordinate is in bounds") = value;
+            }
+        }
     }
 
     /// Computes `[lhs, 0] * U` without storing or multiplying the trailing zeros.
