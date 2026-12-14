@@ -26,7 +26,8 @@
 use core::iter::Sum;
 use core::ops::{Deref, DerefMut, Index, IndexMut, Mul};
 
-use crate::Matrix;
+use crate::kernels::MatrixScalar;
+use crate::{Matrix, Vector};
 use stride::Stride;
 
 /// Describes why construction of a matrix view failed.
@@ -67,6 +68,28 @@ pub trait MatrixRead<const M: usize, const N: usize, T> {
     /// Returns the element at `(row, column)`, or `None` when out of bounds.
     fn get(&self, row: usize, column: usize) -> Option<&T>;
 
+    /// Returns the owned-matrix layout when this view is exactly contiguous.
+    #[doc(hidden)]
+    #[inline]
+    fn as_contiguous_matrix(&self) -> Option<&Matrix<M, N, T>> {
+        None
+    }
+
+    /// Multiplies this view by another fixed-size matrix into writable storage.
+    /// Contiguous operands and output use the optimized matrix kernel; other
+    /// layouts are read and written directly without repacking.
+    #[inline]
+    fn mul_into<const P: usize>(
+        &self,
+        rhs: &impl MatrixRead<N, P, T>,
+        output: &mut impl MatrixWrite<M, P, T>,
+    ) where
+        Self: Sized,
+        T: MatrixScalar,
+    {
+        crate::ops::mul_read_into(self, rhs, output);
+    }
+
     /// Returns an element known to be within the declared `M`-by-`N` shape.
     ///
     /// Generic kernels use this method after their compile-time loop bounds
@@ -88,6 +111,51 @@ pub trait MatrixWrite<const M: usize, const N: usize, T>: MatrixRead<M, N, T> {
     /// Returns the mutable element at `(row, column)`, or `None` when out of bounds.
     fn get_mut(&mut self, row: usize, column: usize) -> Option<&mut T>;
 
+    /// Returns the owned-matrix layout when writable storage is exactly contiguous.
+    #[doc(hidden)]
+    #[inline]
+    fn as_contiguous_matrix_mut(&mut self) -> Option<&mut Matrix<M, N, T>> {
+        None
+    }
+
+    /// Updates this matrix with `lhs * self`, retaining only one source column.
+    #[inline]
+    fn left_mul_in_place(&mut self, lhs: &impl MatrixRead<M, M, T>)
+    where
+        Self: Sized,
+        T: MatrixScalar,
+    {
+        for column in 0..N {
+            let original = Vector::<M, T>::from_fn(|row, _| *self.get_in_bounds(row, column));
+            for row in 0..M {
+                let mut value = T::zero();
+                for k in 0..M {
+                    value = value + *lhs.get_in_bounds(row, k) * original[k];
+                }
+                *self.get_mut(row, column).expect("matching output dimensions") = value;
+            }
+        }
+    }
+
+    /// Updates this matrix with `self * rhs`, retaining only one source row.
+    #[inline]
+    fn right_mul_in_place(&mut self, rhs: &impl MatrixRead<N, N, T>)
+    where
+        Self: Sized,
+        T: MatrixScalar,
+    {
+        for row in 0..M {
+            let original = Vector::<N, T>::from_fn(|column, _| *self.get_in_bounds(row, column));
+            for column in 0..N {
+                let mut value = T::zero();
+                for k in 0..N {
+                    value = value + original[k] * *rhs.get_in_bounds(k, column);
+                }
+                *self.get_mut(row, column).expect("matching output dimensions") = value;
+            }
+        }
+    }
+
     /// Copies a matching fixed-size view into this storage without allocating.
     #[inline]
     fn copy_from<V: MatrixRead<M, N, T>>(&mut self, source: &V)
@@ -107,6 +175,11 @@ pub trait MatrixWrite<const M: usize, const N: usize, T>: MatrixRead<M, N, T> {
 
 impl<const M: usize, const N: usize, T> MatrixRead<M, N, T> for Matrix<M, N, T> {
     #[inline]
+    fn as_contiguous_matrix(&self) -> Option<&Matrix<M, N, T>> {
+        Some(self)
+    }
+
+    #[inline]
     fn get(&self, row: usize, column: usize) -> Option<&T> {
         if row < M && column < N {
             Some(&self[(row, column)])
@@ -122,6 +195,11 @@ impl<const M: usize, const N: usize, T> MatrixRead<M, N, T> for Matrix<M, N, T> 
 }
 
 impl<const M: usize, const N: usize, T> MatrixWrite<M, N, T> for Matrix<M, N, T> {
+    #[inline]
+    fn as_contiguous_matrix_mut(&mut self) -> Option<&mut Matrix<M, N, T>> {
+        Some(self)
+    }
+
     #[inline]
     fn get_mut(&mut self, row: usize, column: usize) -> Option<&mut T> {
         if row < M && column < N {
@@ -520,6 +598,11 @@ impl<const M: usize, const N: usize, T> Index<(usize, usize)> for Map<'_, M, N, 
 
 impl<const M: usize, const N: usize, T> MatrixRead<M, N, T> for Map<'_, M, N, T> {
     #[inline]
+    fn as_contiguous_matrix(&self) -> Option<&Matrix<M, N, T>> {
+        crate::ops::column_major_matrix_ref(self.as_slice())
+    }
+
+    #[inline]
     fn get(&self, row: usize, column: usize) -> Option<&T> {
         Map::get(self, row, column)
     }
@@ -815,6 +898,11 @@ impl<const M: usize, const N: usize, T> Index<(usize, usize)> for StridedMap<'_,
 }
 
 impl<const M: usize, const N: usize, T> MatrixRead<M, N, T> for StridedMap<'_, M, N, T> {
+    #[inline]
+    fn as_contiguous_matrix(&self) -> Option<&Matrix<M, N, T>> {
+        crate::ops::strided_column_major_matrix_ref(self)
+    }
+
     #[inline]
     fn get(&self, row: usize, column: usize) -> Option<&T> {
         StridedMap::get(self, row, column)
