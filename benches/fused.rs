@@ -224,7 +224,7 @@ fn padded_mapped_probe<const D: usize>(criterion: &mut Criterion) {
                 let owned_rhs = Matrix::<D, D, f32>::from_fn(|row, column| {
                     *black_box(&rhs).get_in_bounds(row, column)
                 });
-                black_box((owned_lhs, owned_rhs));
+                let _ = black_box((owned_lhs, owned_rhs));
             }
         })
     });
