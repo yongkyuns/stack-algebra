@@ -7,6 +7,19 @@
 //! The scalar type is the final generic parameter (`f32` is the default); use
 //! `f64` explicitly when double precision is required.
 //!
+//! # Math implementation
+//!
+//! The default `std` feature uses Rust's standard floating-point methods through
+//! [`Float`]. Hardware instructions and linked platform math follow the target's
+//! standard-library implementation. This does not enable the Rust `libm` crate.
+//! For an explicit portable `no_std` implementation, disable default features
+//! and enable `portable-math`. Selecting neither implementation is a build error.
+//! If both features are enabled, `std` takes precedence.
+//! Bare WebAssembly (`wasm32-unknown-unknown`) also requires `portable-math`
+//! with `std`: it has native square root, but no system math library for
+//! transcendental functions. Enabling both permits that software implementation
+//! while retaining standard-library instructions where available.
+//!
 //! # Quick start
 //!
 //! ```
@@ -71,6 +84,17 @@
 //! let rhs: Matrix<3, 1, f64> = matrix![1.0; 2.0; 3.0];
 //! let _ = factor.solve(&rhs);
 //! ```
+
+#[cfg(not(any(feature = "std", feature = "portable-math")))]
+compile_error!("select a math implementation: enable `std` (default), or explicitly enable `portable-math` for no_std");
+
+#[cfg(all(
+    target_family = "wasm",
+    target_os = "unknown",
+    feature = "std",
+    not(feature = "portable-math")
+))]
+compile_error!("bare WebAssembly has no system math library; explicitly enable `portable-math` to allow software math (keep `std` for native square root)");
 
 mod algebra;
 mod block_sparse;

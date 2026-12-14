@@ -306,13 +306,13 @@ def generate(root: Path, check: bool = False) -> None:
         records = {}
         executions = []
         for name, columns in EXAMPLES.items():
-            command = ["cargo", "run", "--locked", "--quiet", "--no-default-features", "--example", name]
+            command = ["cargo", "run", "--locked", "--quiet", "--no-default-features", "--features", "portable-math", "--example", name]
             for extension, args in (("csv", ["--", "--csv"]), ("txt", [])):
                 text = capture(root, command + args)
                 (stage / f"{name}.{extension}").write_text(text, encoding="utf-8")
                 executions.append({"command": command + args, "exit_code": 0, "stdout": f"{name}.{extension}"})
             records[name] = read_csv((stage / f"{name}.csv").read_text(), columns)
-        curve_command = ["cargo", "run", "--locked", "--quiet", "--no-default-features",
+        curve_command = ["cargo", "run", "--locked", "--quiet", "--no-default-features", "--features", "portable-math",
                          "--example", "mapped_least_squares", "--", "--curve-csv"]
         curve_text = capture(root, curve_command)
         (stage / CURVE_FILE).write_text(curve_text, encoding="utf-8")
@@ -339,7 +339,7 @@ def generate(root: Path, check: bool = False) -> None:
             "platform": {"system": platform.system(), "machine": platform.machine()},
             "environment": {key: os.environ.get(key) for key in (
                 "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET", "RUSTUP_TOOLCHAIN")},
-            "features": [], "profile": "dev", "executions": executions,
+            "features": ["portable-math"], "profile": "dev", "executions": executions,
             "outputs_sha256": {path.name: digest(path) for path in sorted(stage.iterdir())},
         }
         (stage / "provenance.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")

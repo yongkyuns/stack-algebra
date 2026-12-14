@@ -57,9 +57,9 @@ jobs:
           test -z "$(git status --porcelain)"
           cargo fmt --all -- --check
           cargo clippy -- -D warnings
-          cargo test --no-default-features --lib --tests
+          cargo test --no-default-features --features portable-math --lib --tests
           cargo test --doc --all-features
-          cargo check --examples --no-default-features
+          cargo check --examples --no-default-features --features portable-math
           cargo package --allow-dirty
       - name: Publish to crates.io
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}

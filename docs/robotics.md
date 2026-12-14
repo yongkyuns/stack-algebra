@@ -6,7 +6,7 @@ quaternions, frame-aware vectors and points, rotations, and their derivatives:
 
 ```toml
 [dependencies]
-stack-algebra = { git = "https://github.com/yongkyuns/stack-algebra", rev = "<selected-commit>", default-features = false, features = ["robotics"] }
+stack-algebra = { git = "https://github.com/yongkyuns/stack-algebra", rev = "<selected-commit>", default-features = false, features = ["portable-math", "robotics"] }
 ```
 
 The `0.4` source API is under development. The feature adds no dependencies;

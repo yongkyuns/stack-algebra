@@ -20,7 +20,7 @@ Follow [the setup instructions](tutorials.md#before-you-start), then run this
 command from the repository folder:
 
 ```sh
-cargo run --example kalman_1d --no-default-features
+cargo run --example kalman_1d --no-default-features --features portable-math
 ```
 
 The program is already complete. The excerpts below come from that
@@ -379,7 +379,7 @@ than using it unchanged to handle arbitrary measurements.
 ## 7. Run the checks
 
 ```sh
-cargo test --no-default-features --test kalman_1d
+cargo test --no-default-features --features portable-math --test kalman_1d
 ```
 
 The five automated tests call the same helpers as the example. They check a
@@ -392,12 +392,13 @@ so the example remains readable.
 <details>
 <summary>Optional: run the other tested build configurations</summary>
 
-`--features std` enables the library's standard-library support. `--release`
+`std` is the default math implementation; `--no-default-features --features portable-math`
+explicitly selects portable math. `--release`
 turns on compiler optimization; it does not publish a release.
 
 ```sh
 cargo test --features std --test kalman_1d
-cargo test --release --no-default-features --test kalman_1d
+cargo test --release --no-default-features --features portable-math --test kalman_1d
 ```
 
 </details>
@@ -405,7 +406,7 @@ cargo test --release --no-default-features --test kalman_1d
 ## Reproduce the figures
 
 ```sh
-cargo run --quiet --example kalman_1d --no-default-features -- --csv
+cargo run --quiet --example kalman_1d --no-default-features --features portable-math -- --csv
 python3 scripts/generate_tutorial_assets.py
 ```
 

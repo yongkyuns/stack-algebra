@@ -8,7 +8,7 @@ publish = false
 robotics = ["stack-algebra/robotics"]
 
 [dependencies]
-stack-algebra = { path = "../..", default-features = false }
+stack-algebra = { path = "../..", default-features = false, features = ["portable-math"] }
 
 [profile.release]
 codegen-units = 1

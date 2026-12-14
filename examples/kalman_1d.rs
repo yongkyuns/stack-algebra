@@ -7,7 +7,7 @@
 //! Position noise has variance 0.25 m^2 and is independent of process noise.
 //! The fixed sample sequence illustrates motion near 1 m/s; no RNG is required.
 //!
-//! Run: `cargo run --example kalman_1d --no-default-features`.
+//! Run: `cargo run --example kalman_1d --no-default-features --features portable-math`.
 //! The host executable uses std for printing; the algebra uses the no_std core.
 //! Append `-- --csv` to export the inputs, state, covariance, and diagnostics.
 

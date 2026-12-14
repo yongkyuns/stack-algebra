@@ -92,8 +92,9 @@ edition = "2021"
 publish = false
 
 [features]
-default = []
+default = ["std"]
 std = ["stack-algebra/std"]
+portable-math = ["stack-algebra/portable-math"]
 
 [dependencies]
 stack-algebra = { path = "$package_source", default-features = false }
@@ -130,15 +131,15 @@ run_consumer_check() {
 }
 
 run_consumer_check package-consumer-default.log \
-    cargo run --locked --manifest-path "$consumer_dir/Cargo.toml" --no-default-features
-run_consumer_check package-consumer-std.log \
-    cargo run --locked --manifest-path "$consumer_dir/Cargo.toml" --no-default-features --features std
+    cargo run --locked --manifest-path "$consumer_dir/Cargo.toml"
+run_consumer_check package-consumer-portable.log \
+    cargo run --locked --manifest-path "$consumer_dir/Cargo.toml" --no-default-features --features portable-math
 run_consumer_check package-consumer-tests.log \
-    cargo test --locked --manifest-path "$consumer_dir/Cargo.toml" --no-default-features --tests
-run_consumer_check package-consumer-tests-std.log \
-    cargo test --locked --manifest-path "$consumer_dir/Cargo.toml" --no-default-features --features std --tests
+    cargo test --locked --manifest-path "$consumer_dir/Cargo.toml" --tests
+run_consumer_check package-consumer-tests-portable.log \
+    cargo test --locked --manifest-path "$consumer_dir/Cargo.toml" --no-default-features --features portable-math --tests
 run_consumer_check package-consumer-tests-release.log \
-    cargo test --release --locked --manifest-path "$consumer_dir/Cargo.toml" --no-default-features --tests
+    cargo test --release --locked --manifest-path "$consumer_dir/Cargo.toml" --tests
 
 cp "$consumer_dir/Cargo.lock" "$out_dir/package-consumer-Cargo.lock"
 cp "$consumer_dir/src/main.rs" "$out_dir/package-consumer-main.rs"
@@ -165,12 +166,12 @@ cargo tree --locked --manifest-path "$consumer_dir/Cargo.toml" --edges normal,bu
     printf 'package_sha256=%s\n' "$(sha256sum "$package" | awk '{print $1}')"
     printf 'package_surface=consumer-only-allowlist\n'
     printf 'package_consumer_smoke=passed\n'
-    printf 'package_consumer_smoke_mode=executed-default-and-std\n'
-    printf 'package_consumer_contracts=swap-and-scalar-hooks-passed-debug-default-debug-std-release-default\n'
-    printf 'package_consumer_matrix_storage=passed-debug-default-debug-std-release-default\n'
-    printf 'package_consumer_sparse_reuse=passed-debug-default-debug-std-release-default\n'
-    printf 'package_consumer_sparse_empty=passed-debug-default-debug-std-release-default\n'
-    printf 'package_consumer_sparse_permutation=passed-debug-default-debug-std-release-default\n'
+    printf 'package_consumer_smoke_mode=executed-default-std-and-portable\n'
+    printf 'package_consumer_contracts=swap-and-scalar-hooks-passed-debug-std-debug-portable-release-std\n'
+    printf 'package_consumer_matrix_storage=passed-debug-std-debug-portable-release-std\n'
+    printf 'package_consumer_sparse_reuse=passed-debug-std-debug-portable-release-std\n'
+    printf 'package_consumer_sparse_empty=passed-debug-std-debug-portable-release-std\n'
+    printf 'package_consumer_sparse_permutation=passed-debug-std-debug-portable-release-std\n'
     printf 'package_consumer_lock_sha256=%s\n' "$(sha256sum "$out_dir/package-consumer-Cargo.lock" | awk '{print $1}')"
     printf 'public_api_sha256=%s\n' "$(sha256sum "$out_dir/public-api.txt" | awk '{print $1}')"
     printf 'rustdoc_json_sha256=%s\n' "$(sha256sum "$out_dir/rustdoc-public-api.json" | awk '{print $1}')"
