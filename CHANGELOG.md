@@ -27,6 +27,13 @@ Rust 1.87 remains the minimum supported version.
 
 ### Changed
 
+- Math selection is explicit. `std` is now the default and no longer enables
+  the Rust `libm` dependency. Bare-metal consumers must use
+  `default-features = false, features = ["portable-math"]`; selecting neither
+  implementation is a build error. `std` takes precedence when both features
+  are enabled. Bare WebAssembly also requires explicit `portable-math`
+  permission for its software math runtime; retaining `std` keeps native
+  square-root instructions. Existing `no_std` consumers must update features.
 - Geometry exports (`Quaternion`, `RotationMatrix`, `AngleAxis`, `Isometry`,
   `AffineTransform`) now require `features = ["robotics"]`. The feature adds no
   dependencies and remains compatible with `no_std`.

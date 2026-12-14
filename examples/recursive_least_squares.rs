@@ -1,5 +1,5 @@
 //! Learn a quadratic one observation at a time with fixed-memory square-root RLS.
-//! cargo run --example recursive_least_squares --no-default-features
+//! cargo run --example recursive_least_squares --no-default-features --features portable-math
 //! --csv exports the learning history; --curve-csv exports Rust-evaluated snapshots.
 
 use stack_algebra::Matrix;

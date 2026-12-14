@@ -48,6 +48,36 @@ stack-algebra = { git = "https://github.com/yongkyuns/stack-algebra", branch = "
 
 For reproducible builds, replace `branch = "main"` with an exact `rev = "<commit>"` once you have selected the revision you want to consume.
 
+### Choose the math implementation
+
+The default `std` feature uses Rust's standard floating-point methods, including
+compiler instructions and the math library linked for the platform. It does not
+enable the Rust `libm` crate. Select the portable implementation explicitly when
+building without `std`:
+
+```toml
+stack-algebra = { git = "https://github.com/yongkyuns/stack-algebra", branch = "main", default-features = false, features = ["portable-math"] }
+```
+
+| Configuration | Math implementation |
+| --- | --- |
+| Default, or `features = ["std"]` | Standard floating-point methods |
+| `default-features = false, features = ["portable-math"]` | Rust `libm`, usable without `std` |
+| Both features | Standard methods take precedence; portable math is explicitly permitted |
+| Neither feature | Build error; no implementation is chosen silently |
+
+Bare WebAssembly (`wasm32-unknown-unknown`) requires `portable-math` even with
+`std`, because it has no system C math library for transcendental functions.
+Keep both features to retain native square root while permitting that software
+math. The browser configuration is therefore `features = ["portable-math"]`
+with default features left enabled.
+
+Matrix storage and algorithms remain allocation-free in either configuration.
+The application controls its CPU/FPU flags, floating-point ABI, and linked
+platform library. Selecting `std` guarantees which API is used; instruction and
+library support still depend on the target. See [Platforms and embedded
+use](docs/targets.md#math-implementation-and-target-settings) for the checks.
+
 A minimal solver example is:
 
 ```rust

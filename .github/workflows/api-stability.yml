@@ -41,8 +41,8 @@ jobs:
         uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - name: Check no_std core
-        run: cargo check --no-default-features
+        run: cargo check --no-default-features --features portable-math
       - name: Run public API and invariant contracts
-        run: cargo test --no-default-features --test public_api --test numerical_contracts --test stabilization_contracts --test fused_view_paths
+        run: cargo test --no-default-features --features portable-math --test public_api --test numerical_contracts --test stabilization_contracts --test fused_view_paths
       - name: Check focused benchmark harness
         run: cargo check --bench fused

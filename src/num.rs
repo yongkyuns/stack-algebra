@@ -1,4 +1,11 @@
 //! Numeric traits used by dense algorithms.
+//!
+//! Primitive [`Float`] operations use the standard-library implementation with
+//! `std`, or the explicitly selected Rust `libm` implementation with
+//! `portable-math`. The standard implementation takes precedence if both
+//! features are enabled. The application chooses CPU features and the linked
+//! platform math library; `std` does not promise every operation is a single
+//! hardware instruction.
 
 pub use num_traits::{AsPrimitive, Float, One, Zero};
 

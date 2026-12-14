@@ -17,7 +17,7 @@ heap-backed dynamic matrix.
 | Allocation | Core fixed/bounded operations do not require heap allocation |
 | Scalar types | `f32` and `f64` are the primary numerical types; basic integer matrix operations are also available |
 | Mixed precision | Explicit; use `.cast::<U>()` at the boundary |
-| `no_std` | Supported by the default core |
+| `no_std` | Disable default features and explicitly enable `portable-math` |
 | External storage | Borrowed through contiguous, strided, and block views |
 | Reuse | Factors, workspaces, output buffers, and in-place solves are available where meaningful |
 | Sparse storage | Fixed-capacity scalar and block CSC/CSR representations |

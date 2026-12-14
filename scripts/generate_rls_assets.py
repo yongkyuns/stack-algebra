@@ -126,7 +126,7 @@ def generate(root: Path, check: bool = False) -> None:
         stage.mkdir()
         if not (root / "Cargo.lock").exists():
             shared.capture(root, ["cargo", "generate-lockfile"])
-        command = ["cargo", "run", "--locked", "--quiet", "--no-default-features", "--example", "recursive_least_squares"]
+        command = ["cargo", "run", "--locked", "--quiet", "--no-default-features", "--features", "portable-math", "--example", "recursive_least_squares"]
         executions = []
         for filename, arguments in (("trace.csv", ["--", "--csv"]), ("curves.csv", ["--", "--curve-csv"]), ("output.txt", [])):
             text = shared.capture(root, command + arguments)
@@ -152,7 +152,7 @@ def generate(root: Path, check: bool = False) -> None:
             "cargo": shared.capture(root, ["cargo", "--version"]).strip(),
             "python": platform.python_version(), "platform": {"system": platform.system(), "machine": platform.machine()},
             "environment": {k: os.environ.get(k) for k in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET", "RUSTUP_TOOLCHAIN")},
-            "features": [], "profile": "dev", "executions": executions,
+            "features": ["portable-math"], "profile": "dev", "executions": executions,
             "outputs_sha256": {p.name: shared.digest(p) for p in sorted(stage.iterdir())},
         }
         (stage / "provenance.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")

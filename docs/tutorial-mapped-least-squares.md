@@ -14,7 +14,7 @@ Run the complete program from the repository checkout after following the
 [setup instructions](tutorials.md#before-you-start):
 
 ```sh
-cargo run --example mapped_least_squares --no-default-features
+cargo run --example mapped_least_squares --no-default-features --features portable-math
 ```
 
 The filename stays `mapped_least_squares`: the example demonstrates a borrowed
@@ -228,12 +228,12 @@ do not guarantee useful conditioning.
 ## 8. Run the checks and reproduce the figures
 
 ```sh
-cargo test --no-default-features --test mapped_least_squares
+cargo test --no-default-features --features portable-math --test mapped_least_squares
 cargo test --features std --test mapped_least_squares
-cargo test --release --no-default-features --test mapped_least_squares
+cargo test --release --no-default-features --features portable-math --test mapped_least_squares
 
-cargo run --quiet --no-default-features --example mapped_least_squares -- --csv
-cargo run --quiet --no-default-features --example mapped_least_squares -- --curve-csv
+cargo run --quiet --no-default-features --features portable-math --example mapped_least_squares -- --csv
+cargo run --quiet --no-default-features --features portable-math --example mapped_least_squares -- --curve-csv
 python3 scripts/generate_tutorial_assets.py
 python3 scripts/generate_tutorial_assets.py --check
 ```

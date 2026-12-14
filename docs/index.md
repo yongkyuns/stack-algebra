@@ -27,7 +27,7 @@ terminal output come from executing the examples.
 | Quaternions and rigid transforms | `Quaternion`, `RotationMatrix`, `Isometry` with `robotics` enabled |
 | Semidefinite covariance and common-noise conditioning | `Factor`, `Udu`, `covariance` |
 | A fixed or bounded sparse structure | Static CSC/CSR and block-sparse types |
-| An embedded target without `alloc` | The default `no_std` core |
+| An embedded target without `std` or `alloc` | Disable default features and enable `portable-math` |
 
 Very large, freely runtime-sized, heap-backed matrices are outside the current
 core scope. `stack-algebra` is centered on fixed, bounded, mapped, and

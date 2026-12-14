@@ -18,8 +18,13 @@ For reproducible builds, replace `branch = "main"` with an exact reviewed
 `stack-algebra = "0.4"`. These instructions do not assert that publication
 has already occurred. See the [release process](releasing.md) for its gates.
 
-The default crate is `no_std`. The fixed-size core stores data inline and does
-not require heap allocation.
+The default `std` feature selects the platform's standard floating-point
+methods. The fixed-size core stores data inline and does not require heap
+allocation in either math configuration. To select portable `no_std` math,
+use `default-features = false, features = ["portable-math"]`. Selecting neither
+`std` nor `portable-math` is a build error. If both are enabled, `std` takes
+precedence. Bare WebAssembly requires both to keep native square root while
+explicitly allowing its software transcendental functions.
 
 ## Construct and combine matrices
 
@@ -167,6 +172,16 @@ recompute it instead of rebuilding surrounding storage on every iteration.
 [Choosing an API](api-usage.md) shows those reuse patterns.
 
 ## `no_std` and embedded use
+
+Select `portable-math` explicitly for a bare-metal target without `std`:
+
+```toml
+stack-algebra = { git = "https://github.com/yongkyuns/stack-algebra", branch = "main", default-features = false, features = ["portable-math"] }
+```
+
+An RTOS that provides Rust `std` can use the default implementation and its
+linked platform math. Check CPU/FPU settings and the selected math library as
+described in [Platforms and embedded use](targets.md#math-implementation-and-target-settings).
 
 The fixed-size core is designed to work without `alloc`. Inline storage does
 not mean a value must live on the call stack: it can be a local, a field in a

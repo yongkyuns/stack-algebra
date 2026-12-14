@@ -38,9 +38,9 @@ Normal example commands print human-readable output. Add `-- --csv` to
 request numeric rows. The batch quadratic also accepts `-- --curve-csv`:
 
 ```sh
-cargo run --quiet --no-default-features --example mapped_least_squares -- --csv
-cargo run --quiet --no-default-features --example mapped_least_squares -- --curve-csv
-cargo run --quiet --no-default-features --example kalman_1d -- --csv
+cargo run --quiet --no-default-features --features portable-math --example mapped_least_squares -- --csv
+cargo run --quiet --no-default-features --features portable-math --example mapped_least_squares -- --curve-csv
+cargo run --quiet --no-default-features --features portable-math --example kalman_1d -- --csv
 ```
 
 The batch observation export reports `x`, `observed_y`, `reference_y`, injected
@@ -69,8 +69,8 @@ Innovation and measurement variances are in m²; acceleration variance is in
 ## Recursive least-squares exports
 
 ```sh
-cargo run --quiet --no-default-features --example recursive_least_squares -- --csv
-cargo run --quiet --no-default-features --example recursive_least_squares -- --curve-csv
+cargo run --quiet --no-default-features --features portable-math --example recursive_least_squares -- --csv
+cargo run --quiet --no-default-features --features portable-math --example recursive_least_squares -- --curve-csv
 ```
 
 All reporting modes execute the same estimator update path. Batch and RLS

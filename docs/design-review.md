@@ -6,6 +6,10 @@ Scope: architecture, numerical behavior, safety, performance, API design,
 documentation, and suitability for robotics workloads on OS-hosted and MCU
 targets.
 
+This is a historical review. The `0.4` source now defaults to `std` math;
+portable `no_std` math requires an explicit `portable-math` feature. See
+[Platforms and embedded use](targets.md) for the current configuration.
+
 This document reviews the current implementation rather than defining
 compatibility with another library. Comparisons are used to identify useful
 design choices and workload boundaries. They are not a requirement to copy
