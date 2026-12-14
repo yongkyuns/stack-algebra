@@ -1,8 +1,8 @@
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use stack_algebra::{
-    matrix, FactorizationScalar, Map, Matrix, MatrixScalar, ReductionScalar, StridedMap, Vector,
-    Zero,
+    matrix, FactorizationScalar, Map, MapMut, Matrix, MatrixRead, MatrixScalar, ReductionScalar,
+    StridedMap, StridedMapMut, Vector, Zero,
 };
 
 #[test]
@@ -121,6 +121,46 @@ fn mapped_layout_dispatches_only_for_exact_column_major_storage() {
     assert_eq!(MATMUL_DISPATCHES.load(Ordering::SeqCst), 2);
     assert_eq!(MATVEC_DISPATCHES.load(Ordering::SeqCst), 2);
 
+    let expected = Matrix::from_rows([[Probe(19), Probe(22)], [Probe(43), Probe(50)]]);
+    let mut mutable_lhs = lhs_storage;
+    let mut mutable_rhs = rhs_storage;
+    let mut mutable_output = [Probe(99); 5];
+    {
+        let lhs = MapMut::<2, 2, _>::from_slice(&mut mutable_lhs).unwrap();
+        let rhs = MapMut::<2, 2, _>::from_slice(&mut mutable_rhs).unwrap();
+        let mut output = MapMut::<2, 2, _>::from_slice(&mut mutable_output).unwrap();
+        lhs.mul_into(&rhs, &mut output);
+        assert_eq!(output.to_matrix(), expected);
+        assert_eq!(&lhs * &rhs, expected);
+    }
+    assert_eq!(MATMUL_DISPATCHES.load(Ordering::SeqCst), 4);
+    assert_eq!(mutable_output[4], Probe(99));
+
+    {
+        let lhs = StridedMapMut::<2, 2, _>::from_slice(&mut mutable_lhs, 1, 2).unwrap();
+        let rhs = StridedMapMut::<2, 2, _>::from_slice(&mut mutable_rhs, 1, 2).unwrap();
+        let mut output = StridedMapMut::<2, 2, _>::from_slice(&mut mutable_output, 1, 2).unwrap();
+        lhs.mul_into(&rhs, &mut output);
+        assert_eq!(output.to_matrix(), expected);
+        assert_eq!(&lhs * &rhs, expected);
+    }
+    assert_eq!(MATMUL_DISPATCHES.load(Ordering::SeqCst), 6);
+    assert_eq!(mutable_output[4], Probe(99));
+
+    let mut padded_output = [Probe(99); 6];
+    {
+        let lhs = Map::<2, 2, _>::from_slice(&lhs_storage).unwrap();
+        let rhs = Map::<2, 2, _>::from_slice(&rhs_storage).unwrap();
+        let mut output = StridedMapMut::<2, 2, _>::from_slice(&mut padded_output, 1, 3).unwrap();
+        lhs.mul_into(&rhs, &mut output);
+        assert_eq!(output.to_matrix(), expected);
+    }
+    assert_eq!(MATMUL_DISPATCHES.load(Ordering::SeqCst), 6);
+    assert_eq!(padded_output[2], Probe(99));
+    assert_eq!(padded_output[5], Probe(99));
+    assert_eq!(mutable_lhs, lhs_storage);
+    assert_eq!(mutable_rhs, rhs_storage);
+
     let row_major_lhs = [Probe(1), Probe(2), Probe(3), Probe(4)];
     let row_major_rhs = [Probe(5), Probe(6), Probe(7), Probe(8)];
     let lhs = StridedMap::<2, 2, _>::from_slice(&row_major_lhs, 2, 1).unwrap();
@@ -135,6 +175,6 @@ fn mapped_layout_dispatches_only_for_exact_column_major_storage() {
 
     // Arbitrary strides stay on the generic direct-read path rather than
     // invoking the owned-matrix backend or repacking into a temporary.
-    assert_eq!(MATMUL_DISPATCHES.load(Ordering::SeqCst), 2);
+    assert_eq!(MATMUL_DISPATCHES.load(Ordering::SeqCst), 6);
     assert_eq!(MATVEC_DISPATCHES.load(Ordering::SeqCst), 2);
 }

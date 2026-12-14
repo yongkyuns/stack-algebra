@@ -117,6 +117,8 @@ impl<'a, const D: usize, T: Real + MatrixScalar> UpperTriangular<'a, D, T> {
         lhs: &impl MatrixRead<R, D, T>,
         output: &mut impl MatrixWrite<R, D, T>,
     ) {
+        // Preserve the established full-width loop. Delegating to the prefix
+        // loop increased linked Cortex-M code for existing callers.
         for column in 0..D {
             let zero = (0..=column).all(|k| self.matrix[(k, column)] == T::zero());
             for row in 0..R {
@@ -126,6 +128,103 @@ impl<'a, const D: usize, T: Real + MatrixScalar> UpperTriangular<'a, D, T> {
                         value =
                             value + *lhs.get_in_bounds(row, shared) * self.matrix[(shared, column)];
                     }
+                }
+                *output
+                    .get_mut(row, column)
+                    .expect("output coordinate is in bounds") = value;
+            }
+        }
+    }
+
+    /// Computes `[lhs, 0] * U` without storing or multiplying the trailing zeros.
+    ///
+    /// The number of stored columns `K` cannot exceed `D`. All `D` output columns
+    /// are retained, including correlations with the omitted input coordinates.
+    /// The prefix bound is checked at compile time:
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    ///
+    /// let upper = Matrix::<2, 2>::eye();
+    /// let lhs = Matrix::<1, 3>::zeros();
+    /// let mut output = Matrix::<1, 2>::zeros();
+    /// upper.upper_triangular().premul_prefix_into(&lhs, &mut output);
+    /// ```
+    #[inline]
+    pub fn premul_prefix_into<const R: usize, const K: usize>(
+        &self,
+        lhs: &impl MatrixRead<R, K, T>,
+        output: &mut impl MatrixWrite<R, D, T>,
+    ) {
+        const {
+            assert!(K <= D);
+        }
+        for column in 0..D {
+            let end = K.min(column + 1);
+            let zero = (0..end).all(|k| self.matrix[(k, column)] == T::zero());
+            for row in 0..R {
+                let mut value = T::zero();
+                if !zero {
+                    for shared in 0..end {
+                        value =
+                            value + *lhs.get_in_bounds(row, shared) * self.matrix[(shared, column)];
+                    }
+                }
+                *output
+                    .get_mut(row, column)
+                    .expect("output coordinate is in bounds") = value;
+            }
+        }
+    }
+
+    /// Computes a packed two-range left product with an upper-triangular factor.
+    ///
+    /// The first `SPLIT` columns of `lhs` correspond to `FIRST..FIRST+SPLIT`
+    /// of the full left matrix; its remaining columns start at `SECOND`.
+    /// All other columns are structural zeros. All `D` output columns are retained.
+    /// Both ranges must be ordered, disjoint and within `0..D`; these bounds
+    /// are checked at compile time:
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    ///
+    /// let upper = Matrix::<4, 4>::eye();
+    /// let lhs = Matrix::<1, 3>::zeros();
+    /// let mut output = Matrix::<1, 4>::zeros();
+    /// // Ranges 1..3 and 2..3 overlap.
+    /// upper.upper_triangular().premul_split_into::<1, 3, 1, 2, 2>(&lhs, &mut output);
+    /// ```
+    #[inline]
+    pub fn premul_split_into<
+        const R: usize,
+        const K: usize,
+        const FIRST: usize,
+        const SPLIT: usize,
+        const SECOND: usize,
+    >(
+        &self,
+        lhs: &impl MatrixRead<R, K, T>,
+        output: &mut impl MatrixWrite<R, D, T>,
+    ) {
+        const {
+            assert!(SPLIT <= K);
+            assert!(FIRST <= SECOND && SPLIT <= SECOND - FIRST);
+            assert!(SECOND <= D && K - SPLIT <= D - SECOND);
+        }
+        for column in 0..D {
+            let first_count = column.saturating_add(1).saturating_sub(FIRST).min(SPLIT);
+            let second_count = column
+                .saturating_add(1)
+                .saturating_sub(SECOND)
+                .min(K - SPLIT);
+            for row in 0..R {
+                let mut value = T::zero();
+                for k in 0..first_count {
+                    value = value + *lhs.get_in_bounds(row, k) * self.matrix[(FIRST + k, column)];
+                }
+                for k in 0..second_count {
+                    value = value
+                        + *lhs.get_in_bounds(row, SPLIT + k) * self.matrix[(SECOND + k, column)];
                 }
                 *output
                     .get_mut(row, column)
