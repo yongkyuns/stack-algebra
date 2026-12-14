@@ -7,6 +7,53 @@ const ERROR_DIM: usize = 21;
 const MAX_OBSERVATIONS: usize = 10;
 
 #[test]
+fn identical_rows_and_exact_observations_keep_exact_zero_uncertainty() {
+    let source = [6.732_031_3_f32, 2.669_014_5, 0.964_943_35];
+    for scale in [1.0, -1.0, 2.0, 0.5, -4.0] {
+        let observations = Factor::<2, 3>::from_fn(|row, column| {
+            source[column] * if row == 0 { scale } else { 1.0 }
+        });
+        let mut duplicate = observations;
+        let factor = Udu::from_factor_in_place(&mut duplicate, 3).unwrap();
+        assert_eq!(
+            factor.pivots()[0],
+            0.0,
+            "dependent rows must retain their exact rank"
+        );
+
+        let mut error = Factor::<1, 3>::from_fn(|_, column| source[column]);
+        let observation = Factor::<1, 3>::from_fn(|_, column| scale * source[column]);
+        let result = condition_selected(
+            &mut error,
+            &observation,
+            &Vector::from_array([scale]),
+            1,
+            3,
+            &[true],
+            &[false],
+        )
+        .unwrap();
+        assert_eq!(result.gain[(0, 0)], 1.0 / scale);
+        assert_eq!(result.delta[0], 1.0);
+        assert_eq!(result.covariance.pivots()[0], 0.0);
+
+        let mut error = Factor::<1, 3>::from_fn(|_, column| source[column]);
+        assert!(matches!(
+            condition_selected(
+                &mut error,
+                &observations,
+                &Vector::from_array([scale, 1.0]),
+                2,
+                3,
+                &[true; 2],
+                &[false]
+            ),
+            Err(NumericalError::Singular)
+        ));
+    }
+}
+
+#[test]
 fn direct_covariance_and_leading_factor_respect_active_dimensions() {
     let source = Factor::from_fn(|row, column| match (row, column) {
         (0, 0) => 2.0,

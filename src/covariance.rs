@@ -464,17 +464,14 @@ impl<const N: usize> Udu<N> {
                 continue;
             }
             rank += 1;
-            let inverse = 1.0 / diagonal;
             let coefficients = &mut result.upper.data[j][..j];
             for (row, coefficient) in preceding.iter_mut().zip(coefficients) {
                 let active = &mut row[..columns];
                 for _ in 0..2 {
                     let cross = compensated_dot(active, pivot);
-                    let projection = if inverse.is_finite() {
-                        cross * inverse
-                    } else {
-                        cross / diagonal
-                    };
+                    // Equal and power-of-two-dependent rows require an exact
+                    // quotient. A rounded reciprocal can invent an extra rank.
+                    let projection = cross / diagonal;
                     check_finite(projection)?;
                     if projection == 0.0 {
                         continue;
@@ -951,18 +948,13 @@ pub fn condition_selected_in_place_into<
             }
             return Err(NumericalError::Singular);
         }
-        let inverse = 1.0 / variance;
         for (state, source) in error.rows_mut().enumerate() {
             if considered[state] {
                 continue;
             }
             let active = &mut source[..columns];
             let cross = compensated_dot(active, pivot);
-            let scalar_gain = if inverse.is_finite() {
-                cross * inverse
-            } else {
-                cross / variance
-            };
+            let scalar_gain = cross / variance;
             check_finite(scalar_gain)?;
             output.delta[state] += scalar_gain * residual[row];
             if G != 0 {
@@ -984,11 +976,7 @@ pub fn condition_selected_in_place_into<
             let mut total = 0.0;
             for _ in 0..2 {
                 let cross = compensated_dot(active, pivot);
-                let projection = if inverse.is_finite() {
-                    cross * inverse
-                } else {
-                    cross / variance
-                };
+                let projection = cross / variance;
                 check_finite(projection)?;
                 total += projection;
                 if projection != 0.0 {
