@@ -919,11 +919,23 @@ pub fn marginal<const M: usize, const C: usize>(
     columns: usize,
     selected: &[bool; M],
 ) -> Result<Marginal<M>, NumericalError> {
-    if rows > M || columns > C {
+    marginal_bounded::<M, C, M>(observation, rows, columns, selected)
+}
+
+/// Computes a marginal using scratch sized for at most K selected rows,
+/// independently of the full observation capacity M. Selection preserves
+/// the original row order. Returns InvalidDimension if more than K are selected.
+pub fn marginal_bounded<const M: usize, const C: usize, const K: usize>(
+    observation: &Factor<M, C>,
+    rows: usize,
+    columns: usize,
+    selected: &[bool; M],
+) -> Result<Marginal<K>, NumericalError> {
+    if rows > M || columns > C || selected[..rows].iter().filter(|&&v| v).count() > K {
         return Err(NumericalError::InvalidDimension);
     }
-    let mut scratch = Factor::<M, C>::zero();
-    let mut indices = [0; M];
+    let mut scratch = Factor::<K, C>::zero();
+    let mut indices = [0; K];
     let mut size = 0;
     for (row, source) in observation.rows().take(rows).enumerate() {
         if selected[row] {
