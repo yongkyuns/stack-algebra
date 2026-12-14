@@ -22,6 +22,16 @@ The required review questions are:
 
 Safety depends on exact element count, compatible alignment, initialized storage, the `repr(C)` matrix representation, and the returned reference never outliving the borrowed slice. These paths must reject incompatible strided layouts rather than reinterpret them.
 
+`column_major_matrix_mut` applies the same checked element-count and size
+proof to an exclusive slice borrow. `MapMut` and exactly contiguous
+`StridedMapMut` use it to write through the optimized matrix kernels without
+copying. The returned mutable matrix reborrows the input slice, so its lifetime
+cannot exceed that borrow and the original view cannot be accessed while the
+matrix is in use. Empty dimensions and over-aligned or zero-sized elements
+retain the array's layout and alignment. `tests/view_ops.rs` covers those
+layouts, reference identity, mutation and buffer boundaries; the existing
+Miri view suites exercise the new casts and dispatch paths.
+
 Owning `Matrix::as_slice` and `Matrix::as_mut_slice` use the safe
 `as_flattened` / `as_flattened_mut` APIs on the nested arrays, rather than
 constructing slices from raw pointers. These APIs are available below the

@@ -122,8 +122,18 @@ impl<'a, const D: usize, T: Real + MatrixScalar> UpperTriangular<'a, D, T> {
 
     /// Computes `[lhs, 0] * U` without storing or multiplying the trailing zeros.
     ///
-    /// The number of stored columns K cannot exceed D. All D output columns
+    /// The number of stored columns `K` cannot exceed `D`. All `D` output columns
     /// are retained, including correlations with the omitted input coordinates.
+    /// The prefix bound is checked at compile time:
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    ///
+    /// let upper = Matrix::<2, 2>::eye();
+    /// let lhs = Matrix::<1, 3>::zeros();
+    /// let mut output = Matrix::<1, 2>::zeros();
+    /// upper.upper_triangular().premul_prefix_into(&lhs, &mut output);
+    /// ```
     #[inline]
     pub fn premul_prefix_into<const R: usize, const K: usize>(
         &self,
@@ -153,9 +163,21 @@ impl<'a, const D: usize, T: Real + MatrixScalar> UpperTriangular<'a, D, T> {
 
     /// Computes a packed two-range left product with an upper-triangular factor.
     ///
-    /// The first SPLIT columns of lhs correspond to FIRST..FIRST+SPLIT
-    /// of the full left matrix; its remaining columns start at SECOND.
-    /// All other columns are structural zeros. All D output columns are retained.
+    /// The first `SPLIT` columns of `lhs` correspond to `FIRST..FIRST+SPLIT`
+    /// of the full left matrix; its remaining columns start at `SECOND`.
+    /// All other columns are structural zeros. All `D` output columns are retained.
+    /// Both ranges must be ordered, disjoint and within `0..D`; these bounds
+    /// are checked at compile time:
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    ///
+    /// let upper = Matrix::<4, 4>::eye();
+    /// let lhs = Matrix::<1, 3>::zeros();
+    /// let mut output = Matrix::<1, 4>::zeros();
+    /// // Ranges 1..3 and 2..3 overlap.
+    /// upper.upper_triangular().premul_split_into::<1, 3, 1, 2, 2>(&lhs, &mut output);
+    /// ```
     #[inline]
     pub fn premul_split_into<
         const R: usize,

@@ -118,13 +118,39 @@ pub trait MatrixWrite<const M: usize, const N: usize, T>: MatrixRead<M, N, T> {
         None
     }
 
+    /// Whether writing one coordinate leaves every other coordinate unchanged.
+    ///
+    /// In-place products require this property so previously written columns or
+    /// rows cannot change a later source column or row. Custom implementations
+    /// must opt in only when their storage has no overlapping logical elements.
+    #[doc(hidden)]
+    #[inline]
+    fn has_nonoverlapping_elements(&self) -> bool {
+        false
+    }
+
     /// Updates this matrix with `lhs * self`, retaining only one source column.
+    ///
+    /// # Panics
+    ///
+    /// Panics before writing if a nonempty destination does not report
+    /// nonoverlapping elements. Owned matrices, mutable blocks and contiguous
+    /// maps always support this operation. Strided maps check their layout;
+    /// custom implementations must opt in through
+    /// [`has_nonoverlapping_elements`](Self::has_nonoverlapping_elements).
     #[inline]
     fn left_mul_in_place(&mut self, lhs: &impl MatrixRead<M, M, T>)
     where
         Self: Sized,
         T: MatrixScalar,
     {
+        if M == 0 || N == 0 {
+            return;
+        }
+        assert!(
+            self.has_nonoverlapping_elements(),
+            "in-place multiplication requires a layout with known nonoverlapping elements"
+        );
         for column in 0..N {
             let original = Vector::<M, T>::from_fn(|row, _| *self.get_in_bounds(row, column));
             for row in 0..M {
@@ -140,12 +166,25 @@ pub trait MatrixWrite<const M: usize, const N: usize, T>: MatrixRead<M, N, T> {
     }
 
     /// Updates this matrix with `self * rhs`, retaining only one source row.
+    ///
+    /// # Panics
+    ///
+    /// Panics before writing if a nonempty destination does not report
+    /// nonoverlapping elements. See [`left_mul_in_place`](Self::left_mul_in_place)
+    /// for supported layouts and the custom-implementation contract.
     #[inline]
     fn right_mul_in_place(&mut self, rhs: &impl MatrixRead<N, N, T>)
     where
         Self: Sized,
         T: MatrixScalar,
     {
+        if M == 0 || N == 0 {
+            return;
+        }
+        assert!(
+            self.has_nonoverlapping_elements(),
+            "in-place multiplication requires a layout with known nonoverlapping elements"
+        );
         for row in 0..M {
             let original = Vector::<N, T>::from_fn(|column, _| *self.get_in_bounds(row, column));
             for column in 0..N {
@@ -199,6 +238,11 @@ impl<const M: usize, const N: usize, T> MatrixRead<M, N, T> for Matrix<M, N, T> 
 }
 
 impl<const M: usize, const N: usize, T> MatrixWrite<M, N, T> for Matrix<M, N, T> {
+    #[inline]
+    fn has_nonoverlapping_elements(&self) -> bool {
+        true
+    }
+
     #[inline]
     fn as_contiguous_matrix_mut(&mut self) -> Option<&mut Matrix<M, N, T>> {
         Some(self)
@@ -476,6 +520,11 @@ impl<const M: usize, const N: usize, const R: usize, const C: usize, T> MatrixWr
     for BlockMut<'_, M, N, R, C, T>
 {
     #[inline]
+    fn has_nonoverlapping_elements(&self) -> bool {
+        true
+    }
+
+    #[inline]
     fn get_mut(&mut self, row: usize, column: usize) -> Option<&mut T> {
         BlockMut::get_mut(self, row, column)
     }
@@ -603,7 +652,10 @@ impl<const M: usize, const N: usize, T> Index<(usize, usize)> for Map<'_, M, N, 
 impl<const M: usize, const N: usize, T> MatrixRead<M, N, T> for Map<'_, M, N, T> {
     #[inline]
     fn as_contiguous_matrix(&self) -> Option<&Matrix<M, N, T>> {
-        crate::ops::column_major_matrix_ref(self.as_slice())
+        Some(
+            crate::ops::column_major_matrix_ref(self.as_slice())
+                .expect("Map storage always matches its compile-time matrix shape"),
+        )
     }
 
     #[inline]
@@ -765,6 +817,14 @@ impl<const M: usize, const N: usize, T> IndexMut<(usize, usize)> for MapMut<'_, 
 
 impl<const M: usize, const N: usize, T> MatrixRead<M, N, T> for MapMut<'_, M, N, T> {
     #[inline]
+    fn as_contiguous_matrix(&self) -> Option<&Matrix<M, N, T>> {
+        Some(
+            crate::ops::column_major_matrix_ref(self.as_slice())
+                .expect("MapMut storage always matches its compile-time matrix shape"),
+        )
+    }
+
+    #[inline]
     fn get(&self, row: usize, column: usize) -> Option<&T> {
         MapMut::get(self, row, column)
     }
@@ -776,6 +836,39 @@ impl<const M: usize, const N: usize, T> MatrixRead<M, N, T> for MapMut<'_, M, N,
 }
 
 impl<const M: usize, const N: usize, T> MatrixWrite<M, N, T> for MapMut<'_, M, N, T> {
+    #[inline]
+    fn has_nonoverlapping_elements(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn as_contiguous_matrix_mut(&mut self) -> Option<&mut Matrix<M, N, T>> {
+        Some(
+            crate::ops::column_major_matrix_mut(self.as_mut_slice())
+                .expect("MapMut storage always matches its compile-time matrix shape"),
+        )
+    }
+
+    #[inline]
+    fn left_mul_in_place(&mut self, lhs: &impl MatrixRead<M, M, T>)
+    where
+        T: MatrixScalar,
+    {
+        self.as_contiguous_matrix_mut()
+            .expect("MapMut always has contiguous storage")
+            .left_mul_in_place(lhs);
+    }
+
+    #[inline]
+    fn right_mul_in_place(&mut self, rhs: &impl MatrixRead<N, N, T>)
+    where
+        T: MatrixScalar,
+    {
+        self.as_contiguous_matrix_mut()
+            .expect("MapMut always has contiguous storage")
+            .right_mul_in_place(rhs);
+    }
+
     #[inline]
     fn get_mut(&mut self, row: usize, column: usize) -> Option<&mut T> {
         MapMut::get_mut(self, row, column)
@@ -1082,6 +1175,17 @@ impl<const M: usize, const N: usize, T> IndexMut<(usize, usize)> for StridedMapM
 
 impl<const M: usize, const N: usize, T> MatrixRead<M, N, T> for StridedMapMut<'_, M, N, T> {
     #[inline]
+    fn as_contiguous_matrix(&self) -> Option<&Matrix<M, N, T>> {
+        if M > 1 && self.inner_stride != 1 {
+            return None;
+        }
+        if N > 1 && self.outer_stride != M {
+            return None;
+        }
+        crate::ops::column_major_matrix_ref(self.as_slice())
+    }
+
+    #[inline]
     fn get(&self, row: usize, column: usize) -> Option<&T> {
         StridedMapMut::get(self, row, column)
     }
@@ -1093,6 +1197,33 @@ impl<const M: usize, const N: usize, T> MatrixRead<M, N, T> for StridedMapMut<'_
 }
 
 impl<const M: usize, const N: usize, T> MatrixWrite<M, N, T> for StridedMapMut<'_, M, N, T> {
+    #[inline]
+    fn has_nonoverlapping_elements(&self) -> bool {
+        if M <= 1 || N <= 1 {
+            return true;
+        }
+        // Both strides are positive for a nonempty mapping. Two coordinates
+        // coincide exactly when their row/column differences are multiples of
+        // outer_stride/gcd and inner_stride/gcd, respectively.
+        let mut gcd = self.inner_stride;
+        let mut remainder = self.outer_stride;
+        while remainder != 0 {
+            (gcd, remainder) = (remainder, gcd % remainder);
+        }
+        self.outer_stride / gcd >= M || self.inner_stride / gcd >= N
+    }
+
+    #[inline]
+    fn as_contiguous_matrix_mut(&mut self) -> Option<&mut Matrix<M, N, T>> {
+        if M > 1 && self.inner_stride != 1 {
+            return None;
+        }
+        if N > 1 && self.outer_stride != M {
+            return None;
+        }
+        crate::ops::column_major_matrix_mut(self.as_mut_slice())
+    }
+
     #[inline]
     fn get_mut(&mut self, row: usize, column: usize) -> Option<&mut T> {
         StridedMapMut::get_mut(self, row, column)

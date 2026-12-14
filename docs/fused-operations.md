@@ -92,17 +92,32 @@ This distinction is intentional: the current optimized kernels assume the exact
 owned `Matrix` layout. A future leading-dimension kernel should be added only
 with benchmark evidence rather than by silently materializing a temporary.
 
-Use `a * b` for ordinary owned/view products and `a.mul_into(&b, &mut out)`
-for explicit destination storage, including writable blocks. Import
-`MatrixRead` for products with a block on the left. Contiguous matrices/maps
-with an owned output use the optimized kernel; other layouts use direct
-view reads/writes without repacking. The free view functions remain available
+Use `a * b` for ordinary products between any combination of `Matrix`, `Block`,
+`BlockMut`, `Map`, `MapMut`, `StridedMap`, and `StridedMapMut`. Either operand
+may be passed by value or shared reference, including when both are views.
+The result is an owned matrix; multiplying a mutable view reads its elements
+without changing them.
+
+Use `a.mul_into(&b, &mut out)` for explicit destination storage, including
+writable blocks. Import `MatrixRead` for this method when a block or mutable
+view is on the left. Contiguous matrices/maps with a contiguous owned or
+mapped output use the optimized kernel; other layouts use direct view
+reads/writes without repacking. The free view functions remain available
 for callers with scalar types that only implement basic arithmetic.
 
 `MatrixWrite::left_mul_in_place` and `right_mul_in_place` apply square
 transforms to an existing view, preserving one original column or row at a time.
 They avoid a full intermediate matrix; the source transform must not alias
 the writable destination.
+
+In-place products require independent logical elements in the destination.
+Owned matrices, mutable blocks, and `MapMut` satisfy this statically.
+`StridedMapMut` checks its strides before writing and panics if coordinates
+overlap. Overlapping strided maps still support their existing element access
+operations. Custom `MatrixWrite` implementations must declare nonoverlapping
+storage through `has_nonoverlapping_elements` before using these in-place
+methods. Empty destinations are no-ops for every layout. No full matrix copy
+or persistent layout metadata is added.
 
 ## Benchmarking
 

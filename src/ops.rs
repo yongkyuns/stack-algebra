@@ -17,6 +17,18 @@
 //! assert_eq!(product, matrix![4.0, 4.0; 10.0, 8.0]);
 //! assert_eq!(0.5 * &product, matrix![2.0, 2.0; 5.0, 4.0]);
 //! ```
+//!
+//! Products of views use the same compile-time dimension checks:
+//!
+//! ```compile_fail
+//! use stack_algebra::{Map, StridedMap};
+//!
+//! let lhs_storage = [0_i32; 6];
+//! let rhs_storage = [0_i32; 8];
+//! let lhs = Map::<2, 3, _>::from_slice(&lhs_storage).unwrap();
+//! let rhs = StridedMap::<2, 4, _>::from_slice(&rhs_storage, 4, 1).unwrap();
+//! let _ = &lhs * &rhs; // Three source columns require three right-hand rows.
+//! ```
 
 use core::ops::{
     Add, AddAssign, Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Not, Rem, RemAssign, Sub,
@@ -46,6 +58,24 @@ pub(crate) fn column_major_matrix_ref<const M: usize, const N: usize, T>(
     // slice above contains exactly `M * N` initialized `T` values in the
     // matrix's column-major order. The returned borrow cannot outlive `data`.
     Some(unsafe { &*data.as_ptr().cast::<Matrix<M, N, T>>() })
+}
+
+#[inline]
+pub(crate) fn column_major_matrix_mut<const M: usize, const N: usize, T>(
+    data: &mut [T],
+) -> Option<&mut Matrix<M, N, T>> {
+    let required = M.checked_mul(N)?;
+    let data = data.get_mut(..required)?;
+    if core::mem::size_of_val(data) != core::mem::size_of::<Matrix<M, N, T>>() {
+        return None;
+    }
+
+    // SAFETY: `Matrix` is `repr(C)` over `[[T; M]; N]`, with the same size,
+    // alignment and initialized column-major element layout as this exact
+    // slice. This also holds for empty dimensions and zero-sized `T`. The
+    // returned reference exclusively reborrows `data` and cannot outlive it;
+    // no other reference to that storage can be used during this borrow.
+    Some(unsafe { &mut *data.as_mut_ptr().cast::<Matrix<M, N, T>>() })
 }
 
 #[inline]
@@ -633,17 +663,32 @@ macro_rules! impl_view_product_refs {
 }
 
 impl_view_product_refs!([const R: usize, const C: usize, ] Matrix<M, N, T>, Block<'_, R, C, N, P, T>);
-impl_view_product_refs!([const R: usize, const C: usize, ] Block<'_, R, C, M, N, T>, Matrix<N, P, T>);
 impl_view_product_refs!([const R: usize, const C: usize, ] Matrix<M, N, T>, BlockMut<'_, R, C, N, P, T>);
-impl_view_product_refs!([const R: usize, const C: usize, ] BlockMut<'_, R, C, M, N, T>, Matrix<N, P, T>);
 impl_view_product_refs!([] Matrix<M, N, T>, Map<'_, N, P, T>);
-impl_view_product_refs!([] Map<'_, M, N, T>, Matrix<N, P, T>);
 impl_view_product_refs!([] Matrix<M, N, T>, MapMut<'_, N, P, T>);
-impl_view_product_refs!([] MapMut<'_, M, N, T>, Matrix<N, P, T>);
 impl_view_product_refs!([] Matrix<M, N, T>, StridedMap<'_, N, P, T>);
-impl_view_product_refs!([] StridedMap<'_, M, N, T>, Matrix<N, P, T>);
 impl_view_product_refs!([] Matrix<M, N, T>, StridedMapMut<'_, N, P, T>);
-impl_view_product_refs!([] StridedMapMut<'_, M, N, T>, Matrix<N, P, T>);
+
+macro_rules! impl_view_products {
+    ([$($extra:tt)*] $lhs:ty) => {
+        impl_view_product_refs!([$($extra)*] $lhs, Matrix<N, P, T>);
+        impl_view_product_refs!([$($extra)* const S: usize, const U: usize,]
+            $lhs, Block<'_, S, U, N, P, T>);
+        impl_view_product_refs!([$($extra)* const S: usize, const U: usize,]
+            $lhs, BlockMut<'_, S, U, N, P, T>);
+        impl_view_product_refs!([$($extra)*] $lhs, Map<'_, N, P, T>);
+        impl_view_product_refs!([$($extra)*] $lhs, MapMut<'_, N, P, T>);
+        impl_view_product_refs!([$($extra)*] $lhs, StridedMap<'_, N, P, T>);
+        impl_view_product_refs!([$($extra)*] $lhs, StridedMapMut<'_, N, P, T>);
+    };
+}
+
+impl_view_products!([const R: usize, const C: usize,] Block<'_, R, C, M, N, T>);
+impl_view_products!([const R: usize, const C: usize,] BlockMut<'_, R, C, M, N, T>);
+impl_view_products!([] Map<'_, M, N, T>);
+impl_view_products!([] MapMut<'_, M, N, T>);
+impl_view_products!([] StridedMap<'_, M, N, T>);
+impl_view_products!([] StridedMapMut<'_, M, N, T>);
 
 impl<const M: usize, const N: usize, T> Matrix<M, N, T>
 where
@@ -651,7 +696,8 @@ where
 {
     /// Multiplies this matrix by `rhs` and writes the result into `output`.
     ///
-    /// The inputs and output use column-major traversal and do not allocate.
+    /// Inputs and output may use different layouts; their elements are read
+    /// and written directly without allocation or repacking.
     /// `output` may alias neither input; pass a separate matrix when updating
     /// in place is required.
     #[inline]

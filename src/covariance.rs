@@ -922,16 +922,20 @@ pub fn marginal<const M: usize, const C: usize>(
     marginal_bounded::<M, C, M>(observation, rows, columns, selected)
 }
 
-/// Computes a marginal using scratch sized for at most K selected rows,
-/// independently of the full observation capacity M. Selection preserves
-/// the original row order. Returns InvalidDimension if more than K are selected.
+/// Computes a marginal using scratch sized for at most `K` selected rows,
+/// independently of the full observation capacity `M`.
+///
+/// Only the first `rows` rows and `columns` columns are active. Selection
+/// preserves their original order; inactive and unselected coefficients are
+/// not read. Returns [`NumericalError::InvalidDimension`] if the active shape
+/// exceeds the input capacity or more than `K` active rows are selected.
 pub fn marginal_bounded<const M: usize, const C: usize, const K: usize>(
     observation: &Factor<M, C>,
     rows: usize,
     columns: usize,
     selected: &[bool; M],
 ) -> Result<Marginal<K>, NumericalError> {
-    if rows > M || columns > C || selected[..rows].iter().filter(|&&v| v).count() > K {
+    if rows > M || columns > C || (K < M && selected[..rows].iter().filter(|&&v| v).count() > K) {
         return Err(NumericalError::InvalidDimension);
     }
     let mut scratch = Factor::<K, C>::zero();
