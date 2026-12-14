@@ -132,7 +132,9 @@ pub trait MatrixWrite<const M: usize, const N: usize, T>: MatrixRead<M, N, T> {
                 for k in 0..M {
                     value = value + *lhs.get_in_bounds(row, k) * original[k];
                 }
-                *self.get_mut(row, column).expect("matching output dimensions") = value;
+                *self
+                    .get_mut(row, column)
+                    .expect("matching output dimensions") = value;
             }
         }
     }
@@ -151,7 +153,9 @@ pub trait MatrixWrite<const M: usize, const N: usize, T>: MatrixRead<M, N, T> {
                 for k in 0..N {
                     value = value + original[k] * *rhs.get_in_bounds(k, column);
                 }
-                *self.get_mut(row, column).expect("matching output dimensions") = value;
+                *self
+                    .get_mut(row, column)
+                    .expect("matching output dimensions") = value;
             }
         }
     }
