@@ -107,6 +107,7 @@ fn stable_component_norm<const N: usize, T: Real>(values: [T; N]) -> T {
 /// [`crate::robotics::UnitQuaternion`] to retain a validated rotation invariant.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct Quaternion<T = f32> {
     coefficients: [T; 4],
 }
@@ -402,6 +403,7 @@ impl<T: Real + MatrixScalar + ReductionScalar> Quaternion<T> {
 /// signed angle; convert it to a [`Quaternion`] or [`RotationMatrix`] for
 /// repeated application.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct AngleAxis<T> {
     angle: T,
     axis: Vector<3, T>,
@@ -458,6 +460,7 @@ impl<T: Real + MatrixScalar + ReductionScalar> AngleAxis<T> {
 /// 3-by-3 matrix or a valid quaternion. Its [`RotationMatrix::apply`] method
 /// applies the rotation to a direction without translation.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct RotationMatrix<T> {
     matrix: Matrix<3, 3, T>,
 }
@@ -477,6 +480,7 @@ pub struct RotationMatrix<T> {
 /// assert_eq!(pose.apply_direction(&vector![4.0_f32; 5.0; 6.0]), vector![4.0; 5.0; 6.0]);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct Isometry<T> {
     rotation: RotationMatrix<T>,
     translation: Vector<3, T>,
@@ -489,6 +493,7 @@ pub struct Isometry<T> {
 /// bottom row; use [`AffineTransform::from_parts`] when the two components are
 /// already available separately.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use]
 pub struct AffineTransform<T> {
     matrix: Matrix<4, 4, T>,
 }

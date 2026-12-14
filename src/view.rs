@@ -179,6 +179,31 @@ impl<'a, const M: usize, const N: usize, const R: usize, const C: usize, T>
         }
     }
 
+    /// Borrows a block-local element checked at compile time.
+    ///
+    /// The block's construction validates its position; this access needs no
+    /// runtime bounds check, even when that position was chosen at runtime.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    /// let matrix = Matrix::<3, 3>::zeros();
+    /// let block = matrix.block_at::<2, 2, 1, 1>();
+    /// let _ = block.at::<2, 0>();
+    /// ```
+    #[inline]
+    pub fn at<const ROW: usize, const COL: usize>(&self) -> &T {
+        const { assert!(ROW < R && COL < C, "coordinate is outside the block") };
+        // SAFETY: Both block constructors validate the complete offset range.
+        // The const local bounds therefore prove these sums are representable
+        // and select initialized source elements. The borrow stays tied to self.
+        unsafe {
+            self.matrix
+                .data
+                .get_unchecked(self.column_offset + COL)
+                .get_unchecked(self.row_offset + ROW)
+        }
+    }
+
     /// Copies this view into an owning fixed-size matrix.
     #[inline]
     pub fn to_matrix(&self) -> Matrix<R, C, T>
@@ -281,6 +306,41 @@ impl<'a, const M: usize, const N: usize, const R: usize, const C: usize, T>
             Some(&mut self.matrix[(self.row_offset + row, self.column_offset + column)])
         } else {
             None
+        }
+    }
+
+    /// Borrows a block-local element checked at compile time.
+    #[inline]
+    pub fn at<const ROW: usize, const COL: usize>(&self) -> &T {
+        const { assert!(ROW < R && COL < C, "coordinate is outside the block") };
+        // SAFETY: Construction validates both block extents. The const local
+        // bounds keep the offset sums in the initialized matrix storage.
+        unsafe {
+            self.matrix
+                .data
+                .get_unchecked(self.column_offset + COL)
+                .get_unchecked(self.row_offset + ROW)
+        }
+    }
+
+    /// Mutably borrows a block-local element without a runtime bounds check.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    /// let mut matrix = Matrix::<3, 3>::zeros();
+    /// let mut block = matrix.block_mut_at::<2, 0, 1, 3>();
+    /// let _ = block.at_mut::<0, 0>();
+    /// ```
+    #[inline]
+    pub fn at_mut<const ROW: usize, const COL: usize>(&mut self) -> &mut T {
+        const { assert!(ROW < R && COL < C, "coordinate is outside the block") };
+        // SAFETY: The validated block extent and const local bounds prove the
+        // selected element exists. The returned borrow retains exclusive access.
+        unsafe {
+            self.matrix
+                .data
+                .get_unchecked_mut(self.column_offset + COL)
+                .get_unchecked_mut(self.row_offset + ROW)
         }
     }
 
@@ -410,6 +470,23 @@ impl<'a, const M: usize, const N: usize, T> Map<'a, M, N, T> {
         }
     }
 
+    /// Borrows a constant coordinate without a runtime bounds check.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Map;
+    /// let storage = [1, 2, 3, 4];
+    /// let mapped = Map::<2, 2, _>::from_slice(&storage).unwrap();
+    /// let _ = mapped.at::<0, 2>();
+    /// ```
+    #[inline]
+    pub fn at<const ROW: usize, const COL: usize>(&self) -> &T {
+        const { assert!(ROW < M && COL < N, "coordinate is outside the map") };
+        // SAFETY: Construction checks M * N without overflow and borrows that
+        // many initialized elements. Const local bounds imply ROW + M * COL
+        // fits usize and is in that slice. The reference retains its borrow.
+        unsafe { self.data.get_unchecked(ROW + M * COL) }
+    }
+
     /// Copies the mapped data into an owning matrix.
     #[inline]
     pub fn to_matrix(&self) -> Matrix<M, N, T>
@@ -528,6 +605,31 @@ impl<'a, const M: usize, const N: usize, T> MapMut<'a, M, N, T> {
         } else {
             None
         }
+    }
+
+    /// Borrows a constant coordinate without a runtime bounds check.
+    #[inline]
+    pub fn at<const ROW: usize, const COL: usize>(&self) -> &T {
+        const { assert!(ROW < M && COL < N, "coordinate is outside the map") };
+        // SAFETY: The constructor proves a representable M * N elements exist;
+        // the const coordinates select one of them through the shared borrow.
+        unsafe { self.data.get_unchecked(ROW + M * COL) }
+    }
+
+    /// Mutably borrows a constant coordinate without a runtime bounds check.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::MapMut;
+    /// let mut storage = [1, 2, 3, 4];
+    /// let mut mapped = MapMut::<2, 2, _>::from_slice(&mut storage).unwrap();
+    /// let _ = mapped.at_mut::<2, 0>();
+    /// ```
+    #[inline]
+    pub fn at_mut<const ROW: usize, const COL: usize>(&mut self) -> &mut T {
+        const { assert!(ROW < M && COL < N, "coordinate is outside the map") };
+        // SAFETY: Construction and const bounds prove this element exists.
+        // The mutable borrow of self prevents any simultaneous aliased access.
+        unsafe { self.data.get_unchecked_mut(ROW + M * COL) }
     }
 
     /// Copies the mapped data into an owning matrix.
@@ -665,6 +767,26 @@ impl<'a, const M: usize, const N: usize, T> StridedMap<'a, M, N, T> {
             Some(&self.data[row * self.inner_stride + column * self.outer_stride])
         } else {
             None
+        }
+    }
+
+    /// Borrows a constant coordinate without repeating the constructor's bounds check.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::StridedMap;
+    /// let storage = [1, 2, 3, 4];
+    /// let mapped = StridedMap::<2, 2, _>::from_slice(&storage, 2, 1).unwrap();
+    /// let _ = mapped.at::<2, 0>();
+    /// ```
+    #[inline]
+    pub fn at<const ROW: usize, const COL: usize>(&self) -> &T {
+        const { assert!(ROW < M && COL < N, "coordinate is outside the strided map") };
+        // SAFETY: The constructor checks the largest reachable offset and its
+        // arithmetic for overflow. With nonnegative strides, these const local
+        // coordinates cannot exceed that offset. The slice borrow stays valid.
+        unsafe {
+            self.data
+                .get_unchecked(ROW * self.inner_stride + COL * self.outer_stride)
         }
     }
 
@@ -806,6 +928,38 @@ impl<'a, const M: usize, const N: usize, T> StridedMapMut<'a, M, N, T> {
         }
     }
 
+    /// Borrows a constant coordinate without a runtime bounds check.
+    #[inline]
+    pub fn at<const ROW: usize, const COL: usize>(&self) -> &T {
+        const { assert!(ROW < M && COL < N, "coordinate is outside the strided map") };
+        // SAFETY: Construction validates the maximal offset and overflow; the
+        // const local bounds select an initialized element within that range.
+        unsafe {
+            self.data
+                .get_unchecked(ROW * self.inner_stride + COL * self.outer_stride)
+        }
+    }
+
+    /// Mutably borrows a constant coordinate without a runtime bounds check.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::StridedMapMut;
+    /// let mut storage = [1, 2, 3, 4];
+    /// let mut mapped = StridedMapMut::<2, 2, _>::from_slice(&mut storage, 2, 1).unwrap();
+    /// let _ = mapped.at_mut::<0, 2>();
+    /// ```
+    #[inline]
+    pub fn at_mut<const ROW: usize, const COL: usize>(&mut self) -> &mut T {
+        const { assert!(ROW < M && COL < N, "coordinate is outside the strided map") };
+        // SAFETY: The constructor's maximal-offset proof covers this const
+        // coordinate. Even if two logical coordinates share an offset, &mut
+        // self allows only one element borrow at a time and prevents aliasing.
+        unsafe {
+            self.data
+                .get_unchecked_mut(ROW * self.inner_stride + COL * self.outer_stride)
+        }
+    }
+
     /// Copies the mapped data into an owning matrix.
     #[inline]
     pub fn to_matrix(&self) -> Matrix<M, N, T>
@@ -908,6 +1062,9 @@ pub struct Row<const M: usize, const N: usize, T> {
 }
 
 impl<T, const M: usize, const N: usize> Row<M, N, T> {
+    // Only Matrix's validated row constructors call these helpers. The slice
+    // is the complete column-major suffix beginning at the chosen row, so all
+    // N values at stride M are present. Empty rows use an empty suffix.
     pub(crate) fn new(data: &[T]) -> &Self {
         // SAFETY: `Row` and `Stride` are both repr(transparent)
         unsafe { &*(data as *const [T] as *const Self) }
@@ -916,6 +1073,43 @@ impl<T, const M: usize, const N: usize> Row<M, N, T> {
     pub(crate) fn new_mut(data: &mut [T]) -> &mut Self {
         // SAFETY: `Row` and `Stride` are both repr(transparent)
         unsafe { &mut *(data as *mut [T] as *mut Self) }
+    }
+
+    /// Borrows a column of this row with compile-time bounds checking.
+    ///
+    /// ```
+    /// use stack_algebra::mat;
+    /// let matrix = mat![1, 2, 3; 4, 5, 6];
+    /// assert_eq!(*matrix.row_at::<1>().at::<2>(), 6);
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    /// let matrix = Matrix::<2, 3>::zeros();
+    /// let _ = matrix.row_at::<1>().at::<3>();
+    /// ```
+    #[inline]
+    pub fn at<const COL: usize>(&self) -> &T {
+        const { assert!(COL < N, "column is outside the row") };
+        // SAFETY: The private constructors preserve the complete N-element
+        // row at stride M. COL < N therefore selects initialized backing
+        // storage with a representable offset, retaining the shared borrow.
+        unsafe { self.data.get_unchecked(COL) }
+    }
+
+    /// Mutably borrows a column of this row without a runtime bounds check.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    /// let mut matrix = Matrix::<2, 0>::zeros();
+    /// let _ = matrix.row_mut_at::<1>().at_mut::<0>();
+    /// ```
+    #[inline]
+    pub fn at_mut<const COL: usize>(&mut self) -> &mut T {
+        const { assert!(COL < N, "column is outside the row") };
+        // SAFETY: The complete row and const local bounds prove this element
+        // exists. The mutable row borrow prevents simultaneous aliased access.
+        unsafe { self.data.get_unchecked_mut(COL) }
     }
 }
 
@@ -984,6 +1178,8 @@ pub struct Column<const M: usize, const N: usize, T> {
 }
 
 impl<T, const M: usize, const N: usize> Column<M, N, T> {
+    // Only Matrix's validated column constructors call these helpers; each
+    // slice contains the complete initialized [T; M] column.
     pub(crate) fn new(data: &[T]) -> &Self {
         // SAFETY: `Column` and `Stride` are both repr(transparent)
         unsafe { &*(data as *const [T] as *const Self) }
@@ -992,6 +1188,36 @@ impl<T, const M: usize, const N: usize> Column<M, N, T> {
     pub(crate) fn new_mut(data: &mut [T]) -> &mut Self {
         // SAFETY: `Column` and `Stride` are both repr(transparent)
         unsafe { &mut *(data as *mut [T] as *mut Self) }
+    }
+
+    /// Borrows a row of this column with compile-time bounds checking.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    /// let matrix = Matrix::<2, 3>::zeros();
+    /// let _ = matrix.column_at::<1>().at::<2>();
+    /// ```
+    #[inline]
+    pub fn at<const ROW: usize>(&self) -> &T {
+        const { assert!(ROW < M, "row is outside the column") };
+        // SAFETY: Private construction preserves the complete M-element
+        // column at unit stride. The const bounds select an existing element.
+        unsafe { self.data.get_unchecked(ROW) }
+    }
+
+    /// Mutably borrows a row of this column without a runtime bounds check.
+    ///
+    /// ```compile_fail
+    /// use stack_algebra::Matrix;
+    /// let mut matrix = Matrix::<0, 3>::zeros();
+    /// let _ = matrix.column_mut_at::<1>().at_mut::<0>();
+    /// ```
+    #[inline]
+    pub fn at_mut<const ROW: usize>(&mut self) -> &mut T {
+        const { assert!(ROW < M, "row is outside the column") };
+        // SAFETY: The complete column and const local bounds prove this
+        // element exists. The exclusive column borrow covers the reference.
+        unsafe { self.data.get_unchecked_mut(ROW) }
     }
 }
 

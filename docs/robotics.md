@@ -32,6 +32,12 @@ copy or a pointer in each value. Assigning `v.x` changes element zero directly.
 Numeric matrices and vectors also support `Default`, which initializes every
 element to its scalar default and works with derived application defaults.
 
+Primitive `f32` and `f64` scalars can multiply matrices and framed vectors from
+either side, including borrowed operands. Framed vectors support `+=`, `-=`,
+`*=`, and `/=`; points support adding or subtracting same-frame vectors.
+Mathematical value types carry `#[must_use]`, so accidentally discarding a pure
+operation's result produces a compiler warning.
+
 Quaternion arrays retain the scalar-first Hamilton convention:
 
 | Type | Element 0 | Element 1 | Element 2 | Element 3 |
@@ -66,7 +72,29 @@ validated slice once and iterate it, avoiding repeated indexing checks while
 remaining safe. Fixed loop bounds may also let the compiler eliminate checks;
 that is an optimization to inspect for the chosen build, not an API guarantee
 for every dynamically indexed expression. View element access remains checked
-unless its validity is proved by the optimizer.
+unless its validity is proved by the optimizer or a constant accessor is used.
+
+Constant access also works inside borrowed blocks, maps, and strided maps:
+`view.at::<ROW, COL>()` and mutable `at_mut` do not repeat bounds checks. A
+dynamic view still validates its offset, buffer length, and strides when it is
+constructed. `row_at::<ROW>()` and `column_at::<COL>()` select matrix views at
+compile time; their `at::<INDEX>()` methods check the local coordinate too.
+
+Column-vector segments borrow the original elements directly:
+
+```rust
+use stack_algebra::vector;
+let mut state = vector![f32 => 10.0; 20.0; 30.0; 1.0; 2.0; 3.0];
+let delta = vector![f32 => 0.2; 0.4; 0.6];
+*state.segment_mut_at::<3, 3>() += 0.5 * &delta;
+assert_eq!(state.segment_at::<3, 3>().x, 1.1);
+```
+
+The parameters are length followed by start. The returned `&Vector<LEN, T>`
+or `&mut Vector<LEN, T>` has no copied elements or stored offset; it supports
+the same named components and arithmetic as an owning vector. Empty segments
+are permitted, including at the end. Invalid or overflowing ranges fail to
+compile. Mutable segments retain the source vector's exclusive borrow.
 
 ## Frames are part of the type
 
@@ -93,6 +121,11 @@ compile. Frame markers occupy no storage. Explicit `as_vector`, `into_vector`,
 `from_vector`, `from_array`, and `into_array` adapters support algebra and data
 boundaries; implicit dereferencing exposes only named components, preserving
 frame checks in arithmetic.
+
+Use `vector.cast::<f64>()` or `point.cast::<f32>()` to change scalar precision
+while retaining the same frame. These use the core matrix's explicit primitive
+cast semantics: narrowing can lose precision or produce infinity. A scalar
+cast never changes a coordinate frame or validates the numerical result.
 
 ## Raw quaternions and unit rotations
 
@@ -146,6 +179,21 @@ including considered coordinates, into a reusable `Conditioned<N, M>` output.
 full product and supports `f32` and `f64`. These numerical operations are
 available without `robotics`; measurement models, sensor frames, gating policy,
 and estimator state remain application concerns.
+
+Use `Udu::from_full_factor_in_place(&mut factor)` when every fixed-capacity
+column is active. For a constant destination offset,
+`factor.copy_square_root_at::<COL>(&covariance)` checks the square-root extent
+at compile time and writes directly into the existing columns. The checked
+dynamic methods remain available for runtime counts and offsets.
+
+Selected covariance operations belong to `Marginal`: use
+`marginal.solve(&rhs)` and `marginal.mahalanobis_squared(&residual)`. Inputs are
+compacted into `marginal.indices()` order; only the first `marginal.len()` entries
+are read and solved tails are zero. The owner supplies its validated active
+size, so callers cannot combine an arbitrary factor with an unrelated count.
+The preceding `Udu::solve_leading` and `mahalanobis_leading` entry points are
+deprecated compatibility wrappers around the same internal kernels. Zero active
+pivots still report `Singular`.
 
 Use ordinary operators for small expressions. For large workspaces, `mul_into`,
 `matmul_view_into`, block views, and conditioning output parameters make the

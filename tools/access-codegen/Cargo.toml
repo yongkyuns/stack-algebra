@@ -4,6 +4,9 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
+[features]
+robotics = ["stack-algebra/robotics"]
+
 [dependencies]
 stack-algebra = { path = "../..", default-features = false, features = ["portable-math"] }
 

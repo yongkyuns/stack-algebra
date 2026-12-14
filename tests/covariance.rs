@@ -105,7 +105,7 @@ fn factors_and_solves_correlated_covariance() {
         0.5, 0.3, 0.0, 3.0;
     ]);
     let mut scratch = original;
-    let factor = Udu::from_factor_in_place(&mut scratch, 4).unwrap();
+    let factor = Udu::from_full_factor_in_place(&mut scratch).unwrap();
     let covariance = factor.to_covariance();
     for (actual, expected) in covariance.iter().zip(reference(&original).iter()) {
         assert!((f64::from(*actual) - expected).abs() < 2.0e-6);
@@ -122,6 +122,88 @@ fn factors_and_solves_correlated_covariance() {
     for (actual, expected) in restored.iter().zip(covariance.iter()) {
         assert!((actual - expected).abs() < 1.0e-6);
     }
+}
+
+#[test]
+fn selected_marginal_owns_its_compacted_solve_extent() {
+    let observation = Factor::from_view(&mat![f32 =>
+        2.0, 0.0, 1.0, 0.0;
+        0.0, 3.0, 0.0, 0.0;
+        1.0, 1.0, 0.0, 2.0;
+    ]);
+    let selected = marginal(&observation, 3, 4, &[true, false, true]).unwrap();
+    assert_eq!(selected.indices(), &[0, 2]);
+    // The selected dense covariance is [[5, 2], [2, 6]]. The unused tail
+    // must never be read, even when it is nonfinite.
+    let rhs = mat![f32 => 3.0; -2.0; f32::NAN];
+    let solved = selected.solve(&rhs).unwrap();
+    assert!((f64::from(solved[0]) - 22.0 / 26.0).abs() < 1.0e-6);
+    assert!((f64::from(solved[1]) + 16.0 / 26.0).abs() < 1.0e-6);
+    assert_eq!(solved[2], 0.0);
+    let distance = selected.mahalanobis_squared(&rhs).unwrap();
+    assert!((f64::from(distance) - 98.0 / 26.0).abs() < 1.0e-6);
+    assert_eq!(
+        selected.solve(&mat![f32::NAN; 0.0; 0.0]),
+        Err(NumericalError::NonFinite)
+    );
+
+    let empty = marginal(&observation, 3, 4, &[false; 3]).unwrap();
+    assert_eq!(empty.solve(&rhs), Ok(Vector::zeros()));
+    assert_eq!(empty.mahalanobis_squared(&rhs), Ok(0.0));
+    let singular = marginal(&Factor::<2, 1>::zero(), 2, 1, &[true; 2]).unwrap();
+    assert_eq!(
+        singular.solve(&Vector::zeros()),
+        Err(NumericalError::Singular)
+    );
+    assert_eq!(
+        singular.mahalanobis_squared(&Vector::zeros()),
+        Err(NumericalError::Singular)
+    );
+}
+
+#[test]
+#[allow(deprecated)]
+fn legacy_active_size_methods_keep_rejecting_invalid_dimensions() {
+    let covariance = Udu::from_diagonal(mat![4.0; 0.0]).unwrap();
+    let rhs = mat![f32 => 2.0; f32::NAN];
+    assert_eq!(covariance.solve_leading(&rhs, 1), Ok(mat![0.5; 0.0]));
+    assert_eq!(covariance.mahalanobis_leading(&rhs, 1), Ok(1.0));
+    assert_eq!(
+        covariance.solve_leading(&rhs, usize::MAX),
+        Err(NumericalError::InvalidDimension)
+    );
+    assert_eq!(
+        covariance.mahalanobis_leading(&rhs, 3),
+        Err(NumericalError::InvalidDimension)
+    );
+}
+
+#[test]
+fn full_factor_checks_every_column_and_static_root_copy_preserves_neighbors() {
+    let mut rows = Factor::from_view(&mat![f32 => 1.0, 0.0, f32::NAN; 0.0, 2.0, 3.0]);
+    let before = rows;
+    assert_eq!(
+        Udu::from_full_factor_in_place(&mut rows),
+        Err(NumericalError::NonFinite)
+    );
+    for (actual, expected) in rows.rows().flatten().zip(before.rows().flatten()) {
+        assert_eq!(actual.to_bits(), expected.to_bits());
+    }
+    let covariance = Udu::from_covariance(&mat![f32 => 4.0, 1.0; 1.0, 2.0]).unwrap();
+    let mut output = Factor::<2, 5>::from_fn(|_, _| -7.0);
+    output.copy_square_root_at::<2>(&covariance);
+    let root = output.block_at::<2, 2, 0, 2>().to_matrix();
+    let restored = root * root.T();
+    for (actual, expected) in restored.iter().zip(covariance.to_covariance().iter()) {
+        assert!((actual - expected).abs() < 1.0e-6);
+    }
+    for row in output.rows() {
+        assert_eq!(&row[..2], &[-7.0; 2]);
+        assert_eq!(row[4], -7.0);
+    }
+    *output.at_mut::<1, 4>() = 3.0;
+    assert_eq!(*output.at::<1, 4>(), 3.0);
+    Factor::<0, 3>::zero().copy_square_root_at::<3>(&Udu::zero());
 }
 
 #[test]
@@ -247,9 +329,14 @@ fn semidefinite_empty_and_invalid_inputs_have_explicit_results() {
         .unwrap()
         .as_slice()
         .is_empty());
-    assert_eq!(factor.mahalanobis_leading(&Vector::zeros(), 0), Ok(0.0));
+    let selected = marginal(&empty, 0, 0, &[]).unwrap();
+    assert_eq!(selected.mahalanobis_squared(&Vector::zeros()), Ok(0.0));
     assert_eq!(
-        factor.solve_leading(&Vector::zeros(), 1),
+        marginal(&empty, 1, 0, &[]).unwrap_err(),
+        NumericalError::InvalidDimension
+    );
+    assert_eq!(
+        Udu::from_factor_in_place(&mut empty, 1),
         Err(NumericalError::InvalidDimension)
     );
     assert_eq!(
@@ -279,7 +366,7 @@ fn workspace_preserves_inactive_columns_and_rejects_before_writes() {
     assert_eq!(scratch[(0, 2)], 19.0);
     assert_eq!(scratch[(1, 2)], 23.0);
     let mut destination = Factor::<2, 5>::from_fn(|_, _| -1.0);
-    output.write_square_root(&mut destination, 1).unwrap();
+    destination.copy_square_root_at::<1>(&output);
     let square = output.square_root();
     for row in 0..2 {
         assert_eq!(destination[row][0], -1.0);
@@ -392,12 +479,7 @@ fn active_marginal_and_conditioning_validate_before_mutation() {
     let residual = mat![f32 => 0.5; f32::NAN];
     let selected = marginal(&observation, 1, 2, &[true, true]).unwrap();
     assert_eq!(selected.indices(), &[0]);
-    assert_eq!(
-        selected
-            .factor()
-            .mahalanobis_leading(&residual, selected.len()),
-        Ok(0.125)
-    );
+    assert_eq!(selected.mahalanobis_squared(&residual), Ok(0.125));
     let before = error;
     let mut output = Conditioned::zero();
     output.delta = mat![3.0; 4.0];

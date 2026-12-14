@@ -1,5 +1,5 @@
 use core::mem::{align_of, size_of};
-use stack_algebra::{vector, Matrix, Wxyz, Xy, Xyz, Xyzw};
+use stack_algebra::{vector, Map, MapMut, Matrix, StridedMap, StridedMapMut, Wxyz, Xy, Xyz, Xyzw};
 use std::cell::Cell;
 
 fn assert_layout<T>() {
@@ -186,4 +186,144 @@ fn block_copy_preserves_surrounding_storage_and_accepts_empty_extents() {
         .block_mut_at::<2, 0, 1, 5>()
         .copy_from(&Matrix::<2, 0, i32>::zeros());
     assert_eq!(destination, expected);
+}
+
+#[test]
+fn constant_rows_and_columns_reborrow_strided_and_empty_storage() {
+    let mut matrix = Matrix::from_rows([[1, 2, 3], [4, 5, 6]]);
+    assert_eq!(matrix.row_at::<1>(), &[4, 5, 6]);
+    assert_eq!(matrix.column_at::<2>(), &[3, 6]);
+    assert!(core::ptr::eq(&matrix.row_at::<1>()[2], &matrix[(1, 2)]));
+    assert!(core::ptr::eq(&matrix.column_at::<2>()[1], &matrix[(1, 2)]));
+    assert!(core::ptr::eq(
+        matrix.row_at::<1>().at::<2>(),
+        &matrix[(1, 2)]
+    ));
+    assert!(core::ptr::eq(
+        matrix.column_at::<2>().at::<1>(),
+        &matrix[(1, 2)]
+    ));
+    *matrix.row_mut_at::<1>().at_mut::<0>() = 40;
+    *matrix.column_mut_at::<2>().at_mut::<0>() = 30;
+    assert_eq!(matrix, Matrix::from_rows([[1, 2, 30], [40, 5, 6]]));
+
+    let mut no_columns = Matrix::<3, 0, String>::from_columns([]);
+    assert!(no_columns.row_at::<2>().is_empty());
+    assert!(no_columns.row_mut_at::<0>().is_empty());
+    let mut no_rows = Matrix::<0, 3, String>::from_columns([[], [], []]);
+    assert!(no_rows.column_at::<2>().is_empty());
+    assert!(no_rows.column_mut_at::<0>().is_empty());
+
+    let mut aligned = Matrix::from_columns([[Aligned(1), Aligned(2)], [Aligned(3), Aligned(4)]]);
+    aligned.row_mut_at::<1>().at_mut::<1>().0 = 42;
+    assert_eq!(aligned.column_at::<1>().at::<1>().0, 42);
+    let mut zst = Matrix::from_columns([[AlignedZst, AlignedZst], [AlignedZst, AlignedZst]]);
+    *zst.row_mut_at::<1>().at_mut::<1>() = AlignedZst;
+    *zst.column_mut_at::<0>().at_mut::<1>() = AlignedZst;
+    assert_eq!(zst.row_at::<1>().len(), 2);
+
+    // The same local accessor also works after a runtime row/column selection.
+    assert_eq!(*matrix.row(1).at::<0>(), 40);
+    assert_eq!(*matrix.column(2).at::<0>(), 30);
+}
+
+#[test]
+fn vector_segments_borrow_without_copying_and_allow_empty_ranges() {
+    let mut vector = vector![1; 2; 3; 4; 5; 6];
+    let segment = vector.segment_at::<3, 2>();
+    assert_eq!((segment.x, segment.y, segment.z), (3, 4, 5));
+    assert!(core::ptr::eq(&segment.x, &vector[2]));
+    assert!(core::ptr::eq(&segment.z, &vector[4]));
+    vector.segment_mut_at::<3, 2>().y = 40;
+    assert_eq!(vector.as_slice(), &[1, 2, 3, 40, 5, 6]);
+    assert!(vector.segment_at::<0, 0>().as_slice().is_empty());
+    assert!(vector.segment_at::<0, 6>().as_slice().is_empty());
+    assert!(vector.segment_mut_at::<0, 6>().as_slice().is_empty());
+
+    let mut empty = Matrix::<0, 1, Aligned>::from_columns([[]]);
+    assert!(empty.segment_at::<0, 0>().as_slice().is_empty());
+    assert!(empty.segment_mut_at::<0, 0>().as_slice().is_empty());
+    let mut aligned = Matrix::from_columns([[Aligned(1), Aligned(2), Aligned(3)]]);
+    aligned.segment_mut_at::<2, 1>().x.0 = 42;
+    assert_eq!(aligned.segment_at::<2, 1>().x.0, 42);
+    assert!(aligned.segment_at::<0, 3>().as_slice().is_empty());
+    let mut zst = Matrix::from_columns([[AlignedZst, AlignedZst, AlignedZst]]);
+    zst.segment_mut_at::<2, 1>().y = AlignedZst;
+    assert_eq!(zst.segment_at::<2, 1>().as_slice().len(), 2);
+    assert!(zst.segment_mut_at::<0, 3>().as_slice().is_empty());
+}
+
+#[test]
+fn vector_segment_mutation_drops_each_original_value_once() {
+    let drops = core::array::from_fn(|_| Cell::new(0));
+    let mut vector = Matrix::<3, 1, Tracked<'_>>::from_fn(|id, _| Tracked { id, drops: &drops });
+    let segment = vector.segment_mut_at::<2, 1>();
+    let components: &mut Xy<_> = segment;
+    core::mem::swap(&mut components.x, &mut components.y);
+    assert_eq!((vector[0].id, vector[1].id, vector[2].id), (0, 2, 1));
+    for count in &drops {
+        assert_eq!(count.get(), 0);
+    }
+    drop(vector);
+    for count in &drops {
+        assert_eq!(count.get(), 1);
+    }
+}
+
+#[test]
+fn constant_view_coordinates_preserve_regions_and_private_layouts() {
+    let mut matrix = Matrix::from_rows([[1, 2, 3], [4, 5, 6], [7, 8, 9]]);
+    let block = matrix.block::<2, 2>(1, 1).unwrap();
+    assert!(core::ptr::eq(block.at::<1, 1>(), &matrix[(2, 2)]));
+    let mut block = matrix.block_mut::<2, 2>(1, 1).unwrap();
+    assert_eq!(*block.at::<0, 1>(), 6);
+    *block.at_mut::<1, 1>() = 90;
+    assert_eq!(
+        matrix,
+        Matrix::from_rows([[1, 2, 3], [4, 5, 6], [7, 8, 90]])
+    );
+
+    let mut data = [1, 2, 3, 4, 99];
+    let mapped = Map::<2, 2, _>::from_slice(&data).unwrap();
+    assert!(core::ptr::eq(mapped.at::<1, 1>(), &data[3]));
+    let mut mapped = MapMut::<2, 2, _>::from_slice(&mut data).unwrap();
+    assert_eq!(*mapped.at::<0, 1>(), 3);
+    *mapped.at_mut::<1, 1>() = 40;
+    assert_eq!(*mapped.as_map().at::<1, 1>(), 40);
+    assert_eq!(data, [1, 2, 3, 40, 99]);
+
+    let mut padded = [1, 2, 99, 3, 4, 88];
+    let mapped = StridedMap::<2, 2, _>::from_slice(&padded, 3, 1).unwrap();
+    assert!(core::ptr::eq(mapped.at::<1, 1>(), &padded[4]));
+    let mut mapped = StridedMapMut::<2, 2, _>::from_slice(&mut padded, 3, 1).unwrap();
+    assert_eq!(*mapped.at::<1, 0>(), 3);
+    *mapped.at_mut::<1, 1>() = 40;
+    assert_eq!(*mapped.as_map().at::<1, 1>(), 40);
+    assert_eq!(padded, [1, 2, 99, 3, 40, 88]);
+}
+
+#[test]
+fn constant_view_coordinates_support_non_copy_and_overlapping_strides() {
+    let mut data = core::array::from_fn::<_, 5, _>(|i| Aligned(i as u8));
+    let mut mapped = StridedMapMut::<2, 2, _>::from_slice(&mut data, 1, 1).unwrap();
+    mapped.at_mut::<1, 0>().0 = 42;
+    // Logical coordinates may overlap. Each mutable access reborrows the
+    // whole mapping, so they cannot produce simultaneous aliased references.
+    assert_eq!(mapped.at::<0, 1>().0, 42);
+    assert_eq!(data[3].0, 3);
+
+    let mut zst = [AlignedZst, AlignedZst, AlignedZst, AlignedZst];
+    *MapMut::<2, 2, _>::from_slice(&mut zst)
+        .unwrap()
+        .at_mut::<1, 1>() = AlignedZst;
+    *StridedMapMut::<2, 2, _>::from_slice(&mut zst, 1, 1)
+        .unwrap()
+        .at_mut::<1, 1>() = AlignedZst;
+    let _ = Map::<2, 2, _>::from_slice(&zst).unwrap().at::<1, 1>();
+    let _ = StridedMap::<2, 2, _>::from_slice(&zst, 1, 1)
+        .unwrap()
+        .at::<1, 1>();
+    let mut matrix = Matrix::from_columns([[AlignedZst, AlignedZst], [AlignedZst, AlignedZst]]);
+    *matrix.block_mut_at::<1, 1, 1, 1>().at_mut::<0, 0>() = AlignedZst;
+    let _ = matrix.block_at::<1, 1, 1, 1>().at::<0, 0>();
 }
