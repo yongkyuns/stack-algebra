@@ -5,8 +5,8 @@ use stack_algebra::{mat, Factor, Matrix, NumericalError, Udu, Vector};
 
 #[test]
 fn dense_projection_matches_rectangular_product_and_preserves_sign() {
-    let covariance = mat![f64 => 4.0, 0.5, -1.0; 0.5, 3.0, 0.25; -1.0, 0.25, 2.0];
-    let map = mat![f64 => 1.0, -2.0, 0.5; 0.25, 1.0, 3.0];
+    let covariance = mat![4.0_f64, 0.5, -1.0; 0.5, 3.0, 0.25; -1.0, 0.25, 2.0];
+    let map = mat![1.0_f64, -2.0, 0.5; 0.25, 1.0, 3.0];
     let dense = map * covariance * map.transpose();
     let expected = Vector::from_array([dense[(0, 0)], dense[(1, 1)]]);
     assert_eq!(projected_diagonal(&covariance, &map), expected);
@@ -20,7 +20,7 @@ fn dense_projection_matches_rectangular_product_and_preserves_sign() {
     );
     // A pure projection does not repair an invalid covariance by clipping.
     assert_eq!(
-        projected_diagonal(&mat![f64 => -2.0], &mat![f64 => 3.0])[0],
+        projected_diagonal(&mat![-2.0_f64], &mat![3.0_f64])[0],
         -18.0
     );
 }
@@ -37,8 +37,8 @@ fn reference<const N: usize, const C: usize>(rows: &Factor<N, C>) -> Matrix<N, N
 
 #[test]
 fn square_root_compression_preserves_covariance_without_squaring_tiny_amplitudes() {
-    let original = Factor::from_view(&mat![f32 =>
-        1.0, 0.2, 0.5, -0.3, 0.0;
+    let original = Factor::from_view(&mat![
+        1.0_f32, 0.2, 0.5, -0.3, 0.0;
         0.1, 2.0, -0.4, 0.0, 0.2;
         0.5, 0.3, 0.0, 3.0, 0.0;
     ]);
@@ -54,9 +54,9 @@ fn square_root_compression_preserves_covariance_without_squaring_tiny_amplitudes
         }
     }
 
-    let mut tiny = Factor::from_view(&mat![f32 => 0.0, 0.0, 2.0e-25; 0.0, 3.0e-25, 0.0]);
+    let mut tiny = Factor::from_view(&mat![0.0_f32, 0.0, 2.0e-25; 0.0, 3.0e-25, 0.0]);
     let reduced = tiny.compress_in_place().unwrap();
-    assert_eq!(reduced, mat![f32 => 2.0e-25, 0.0; 0.0, 3.0e-25]);
+    assert_eq!(reduced, mat![2.0e-25_f32, 0.0; 0.0, 3.0e-25]);
     assert_eq!(
         Factor::<0, 0>::zero().compress_in_place().unwrap(),
         Matrix::<0, 0>::zeros()
@@ -65,17 +65,17 @@ fn square_root_compression_preserves_covariance_without_squaring_tiny_amplitudes
 
 #[test]
 fn square_root_compression_rejects_nonfinite_input_before_writes() {
-    let mut rows = Factor::from_view(&mat![f32 => 1.0, 2.0; 3.0, f32::INFINITY]);
+    let mut rows = Factor::from_view(&mat![1.0_f32, 2.0; 3.0, f32::INFINITY]);
     let original = rows;
     assert_eq!(rows.compress_in_place(), Err(NumericalError::NonFinite));
     assert_eq!(rows, original);
-    let mut overflow = Factor::from_view(&mat![f32 => f32::MAX, f32::MAX]);
+    let mut overflow = Factor::from_view(&mat![f32::MAX, f32::MAX]);
     assert_eq!(overflow.compress_in_place(), Err(NumericalError::NonFinite));
 }
 
 #[test]
 fn semidefinite_distance_rejects_residuals_outside_exact_support() {
-    let rank_one = Udu::from_covariance(&mat![f32 => 4.0, 2.0; 2.0, 1.0]).unwrap();
+    let rank_one = Udu::from_covariance(&mat![4.0_f32, 2.0; 2.0, 1.0]).unwrap();
     assert_eq!(rank_one.mahalanobis_psd(&mat![6.0; 3.0]), Ok(9.0));
     assert_eq!(
         rank_one.mahalanobis_psd(&mat![6.25; 3.0]),
@@ -91,16 +91,16 @@ fn semidefinite_distance_rejects_residuals_outside_exact_support() {
         rank_one.mahalanobis_psd(&mat![f32::NAN; 0.0]),
         Err(NumericalError::NonFinite)
     );
-    let full_rank = Udu::from_covariance(&mat![f32 => 4.0, 1.0; 1.0, 2.0]).unwrap();
-    let rhs = mat![f32 => 2.0; -3.0];
+    let full_rank = Udu::from_covariance(&mat![4.0_f32, 1.0; 1.0, 2.0]).unwrap();
+    let rhs = mat![2.0_f32; -3.0];
     let expected = rhs.dot(&full_rank.solve(&rhs).unwrap());
     assert!((full_rank.mahalanobis_psd(&rhs).unwrap() - expected).abs() < 1.0e-6);
 }
 
 #[test]
 fn factors_and_solves_correlated_covariance() {
-    let original = Factor::from_view(&mat![f32 =>
-        1.0, 0.2, 0.5, -0.3;
+    let original = Factor::from_view(&mat![
+        1.0_f32, 0.2, 0.5, -0.3;
         0.1, 2.0, -0.4, 0.0;
         0.5, 0.3, 0.0, 3.0;
     ]);
@@ -110,7 +110,7 @@ fn factors_and_solves_correlated_covariance() {
     for (actual, expected) in covariance.iter().zip(reference(&original).iter()) {
         assert!((f64::from(*actual) - expected).abs() < 2.0e-6);
     }
-    let rhs = mat![f32 => 2.0; -3.0; 0.2];
+    let rhs = mat![2.0_f32; -3.0; 0.2];
     let solution = factor.solve(&rhs).unwrap();
     for i in 0..3 {
         let value = (0..3)
@@ -126,8 +126,8 @@ fn factors_and_solves_correlated_covariance() {
 
 #[test]
 fn selected_marginal_owns_its_compacted_solve_extent() {
-    let observation = Factor::from_view(&mat![f32 =>
-        2.0, 0.0, 1.0, 0.0;
+    let observation = Factor::from_view(&mat![
+        2.0_f32, 0.0, 1.0, 0.0;
         0.0, 3.0, 0.0, 0.0;
         1.0, 1.0, 0.0, 2.0;
     ]);
@@ -135,7 +135,7 @@ fn selected_marginal_owns_its_compacted_solve_extent() {
     assert_eq!(selected.indices(), &[0, 2]);
     // The selected dense covariance is [[5, 2], [2, 6]]. The unused tail
     // must never be read, even when it is nonfinite.
-    let rhs = mat![f32 => 3.0; -2.0; f32::NAN];
+    let rhs = mat![3.0_f32; -2.0; f32::NAN];
     let solved = selected.solve(&rhs).unwrap();
     assert!((f64::from(solved[0]) - 22.0 / 26.0).abs() < 1.0e-6);
     assert!((f64::from(solved[1]) + 16.0 / 26.0).abs() < 1.0e-6);
@@ -165,7 +165,7 @@ fn selected_marginal_owns_its_compacted_solve_extent() {
 #[allow(deprecated)]
 fn legacy_active_size_methods_keep_rejecting_invalid_dimensions() {
     let covariance = Udu::from_diagonal(mat![4.0; 0.0]).unwrap();
-    let rhs = mat![f32 => 2.0; f32::NAN];
+    let rhs = mat![2.0_f32; f32::NAN];
     assert_eq!(covariance.solve_leading(&rhs, 1), Ok(mat![0.5; 0.0]));
     assert_eq!(covariance.mahalanobis_leading(&rhs, 1), Ok(1.0));
     assert_eq!(
@@ -180,7 +180,7 @@ fn legacy_active_size_methods_keep_rejecting_invalid_dimensions() {
 
 #[test]
 fn full_factor_checks_every_column_and_static_root_copy_preserves_neighbors() {
-    let mut rows = Factor::from_view(&mat![f32 => 1.0, 0.0, f32::NAN; 0.0, 2.0, 3.0]);
+    let mut rows = Factor::from_view(&mat![1.0_f32, 0.0, f32::NAN; 0.0, 2.0, 3.0]);
     let before = rows;
     assert_eq!(
         Udu::from_full_factor_in_place(&mut rows),
@@ -189,7 +189,7 @@ fn full_factor_checks_every_column_and_static_root_copy_preserves_neighbors() {
     for (actual, expected) in rows.rows().flatten().zip(before.rows().flatten()) {
         assert_eq!(actual.to_bits(), expected.to_bits());
     }
-    let covariance = Udu::from_covariance(&mat![f32 => 4.0, 1.0; 1.0, 2.0]).unwrap();
+    let covariance = Udu::from_covariance(&mat![4.0_f32, 1.0; 1.0, 2.0]).unwrap();
     let mut output = Factor::<2, 5>::from_fn(|_, _| -7.0);
     output.copy_square_root_at::<2>(&covariance);
     let root = output.block_at::<2, 2, 0, 2>().to_matrix();
@@ -208,8 +208,8 @@ fn full_factor_checks_every_column_and_static_root_copy_preserves_neighbors() {
 
 #[test]
 fn exhausted_sources_leave_exact_zero_pivots() {
-    let velocity = mat![f32 =>
-        0.0031622777, 1.153e-9, -4.521e-10;
+    let velocity = mat![
+        0.0031622777_f32, 1.153e-9, -4.521e-10;
         -1.153e-9, 0.0031622777, 2.013e-10;
         4.521e-10, -2.013e-10, 0.0031622777;
     ];
@@ -238,7 +238,7 @@ fn exhausted_sources_leave_exact_zero_pivots() {
 
 #[test]
 fn small_noise_and_large_unit_upper_entries_remain_representable() {
-    let mut rows = Factor::from_view(&mat![f32 => 1.0, 1.0e-4; 1.0, 0.0]);
+    let mut rows = Factor::from_view(&mat![1.0_f32, 1.0e-4; 1.0, 0.0]);
     let factor = Udu::from_factor_in_place(&mut rows, 2).unwrap();
     assert!((factor.pivots()[0] - 1.0e-8).abs() < 2.0e-15);
     assert_eq!(factor.pivots()[1], 1.0);
@@ -247,7 +247,7 @@ fn small_noise_and_large_unit_upper_entries_remain_representable() {
         .unwrap()
         .iter()
         .all(|v| v.is_finite()));
-    let mut rows = Factor::from_view(&mat![f32 => 1.0, 0.0; 1.0e-20, 0.0]);
+    let mut rows = Factor::from_view(&mat![1.0_f32, 0.0; 1.0e-20, 0.0]);
     let factor = Udu::from_factor_in_place(&mut rows, 2).unwrap();
     let covariance = factor.to_covariance();
     let variances = factor.variances();
@@ -256,7 +256,7 @@ fn small_noise_and_large_unit_upper_entries_remain_representable() {
     assert_eq!(variances[1], covariance[(1, 1)]);
     assert!((variances[0] - 1.0).abs() < 2.0e-5);
     assert!(variances[1] > 0.0);
-    let input = mat![f32 => 1.0001, 1.0e-20; 1.0e-20, 1.0e-40];
+    let input = mat![1.0001_f32, 1.0e-20; 1.0e-20, 1.0e-40];
     let restored = Udu::from_covariance(&input).unwrap().to_covariance();
     assert!((restored[(0, 0)] - input[(0, 0)]).abs() < 2.0e-7);
     assert_eq!(restored[(0, 1)], input[(0, 1)]);
@@ -265,11 +265,11 @@ fn small_noise_and_large_unit_upper_entries_remain_representable() {
 
 #[test]
 fn transforms_and_projected_variances_preserve_cross_covariances() {
-    let initial = Udu::from_covariance(&mat![f32 =>
-        4.0, 0.5, 0.2; 0.5, 3.0, -0.4; 0.2, -0.4, 2.0;
+    let initial = Udu::from_covariance(&mat![
+        4.0_f32, 0.5, 0.2; 0.5, 3.0, -0.4; 0.2, -0.4, 2.0;
     ])
     .unwrap();
-    let map = mat![f32 => 1.0, 0.2, -0.1; 0.0, 1.0, 0.3; 0.0, 0.0, 1.0];
+    let map = mat![1.0_f32, 0.2, -0.1; 0.0, 1.0, 0.3; 0.0, 0.0, 1.0];
     let actual = initial.transform(&map).unwrap().to_covariance();
     let prior = initial.to_covariance();
     for i in 0..3 {
@@ -284,7 +284,7 @@ fn transforms_and_projected_variances_preserve_cross_covariances() {
             assert!((f64::from(actual[(i, j)]) - expected).abs() < 2.0e-6);
         }
     }
-    let mut rows = Factor::from_view(&mat![f32 => 10.0, 0.002, 0.0; 10.0, 0.0, 0.003]);
+    let mut rows = Factor::from_view(&mat![10.0_f32, 0.002, 0.0; 10.0, 0.0, 0.003]);
     let prior = Udu::from_factor_in_place(&mut rows, 3).unwrap();
     let variances = prior
         .projected_variances(&mat![1.0, -1.0; 1.0, 1.0])
@@ -299,7 +299,7 @@ fn transforms_and_projected_variances_preserve_cross_covariances() {
 
 #[test]
 fn semidefinite_empty_and_invalid_inputs_have_explicit_results() {
-    let mut rows = Factor::from_view(&mat![f32 => 2.0, 0.0; 0.0, 0.0]);
+    let mut rows = Factor::from_view(&mat![2.0_f32, 0.0; 0.0, 0.0]);
     let factor = Udu::from_factor_in_place(&mut rows, 2).unwrap();
     assert_eq!(factor.pivots(), &mat![4.0; 0.0]);
     assert_eq!(
@@ -347,7 +347,7 @@ fn semidefinite_empty_and_invalid_inputs_have_explicit_results() {
 
 #[test]
 fn workspace_preserves_inactive_columns_and_rejects_before_writes() {
-    let mut scratch = Factor::from_view(&mat![f32 => 2.0, 0.5, 19.0; 0.0, 3.0, 23.0]);
+    let mut scratch = Factor::from_view(&mat![2.0_f32, 0.5, 19.0; 0.0, 3.0, 23.0]);
     assert_eq!(
         core::mem::size_of_val(&scratch),
         6 * core::mem::size_of::<f32>()
@@ -385,13 +385,13 @@ fn workspace_preserves_inactive_columns_and_rejects_before_writes() {
     // Products write directly into a row-contiguous factor block, leaving
     // neighboring workspace columns untouched.
     stack_algebra::matmul_view_into(
-        &mat![f32 => 1.0, 2.0; 3.0, 4.0],
-        &mat![f32 => 5.0, 6.0; 7.0, 8.0],
+        &mat![1.0_f32, 2.0; 3.0, 4.0],
+        &mat![5.0_f32, 6.0; 7.0, 8.0],
         &mut destination.block_mut_at::<2, 2, 0, 1>(),
     );
     assert_eq!(
         Matrix::from_view(&destination.block_at::<2, 2, 0, 1>()),
-        mat![f32 => 19.0, 22.0; 43.0, 50.0]
+        mat![19.0_f32, 22.0; 43.0, 50.0]
     );
     for row in destination.rows() {
         assert_eq!(row[0], -1.0);
@@ -406,13 +406,13 @@ fn workspace_preserves_inactive_columns_and_rejects_before_writes() {
 
 #[test]
 fn common_factor_conditioning_matches_independent_dense_formula() {
-    let error = Factor::from_view(&mat![f32 => 1.0, 0.3, 0.5, 0.0; 0.2, 2.0, 0.0, 0.7]);
-    let observation = Factor::from_view(&mat![f32 =>
-        0.7, 0.2, 0.6, 0.4;
+    let error = Factor::from_view(&mat![1.0_f32, 0.3, 0.5, 0.0; 0.2, 2.0, 0.0, 0.7]);
+    let observation = Factor::from_view(&mat![
+        0.7_f32, 0.2, 0.6, 0.4;
         9.0, 8.0, 7.0, 6.0;
         0.4, -0.3, 0.2, 1.2;
     ]);
-    let residual = mat![f32 => 0.5; 0.2; -0.3];
+    let residual = mat![0.5_f32; 0.2; -0.3];
     let prior = reference(&error);
     let selected = [0, 2];
     let s = Matrix::<2, 2, f64>::from_fn(|i, j| {
@@ -473,10 +473,10 @@ fn common_factor_conditioning_matches_independent_dense_formula() {
 
 #[test]
 fn active_marginal_and_conditioning_validate_before_mutation() {
-    let mut error = Factor::from_view(&mat![f32 => 1.0, 0.0, 123.0; 0.0, 2.0, 456.0]);
+    let mut error = Factor::from_view(&mat![1.0_f32, 0.0, 123.0; 0.0, 2.0, 456.0]);
     let observation =
-        Factor::from_view(&mat![f32 => 1.0, 1.0, f32::NAN; f32::NAN, f32::NAN, f32::NAN]);
-    let residual = mat![f32 => 0.5; f32::NAN];
+        Factor::from_view(&mat![1.0_f32, 1.0, f32::NAN; f32::NAN, f32::NAN, f32::NAN]);
+    let residual = mat![0.5_f32; f32::NAN];
     let selected = marginal(&observation, 1, 2, &[true, true]).unwrap();
     assert_eq!(selected.indices(), &[0]);
     assert_eq!(selected.mahalanobis_squared(&residual), Ok(0.125));

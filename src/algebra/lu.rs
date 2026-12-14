@@ -3,9 +3,9 @@ use crate::{DecompositionError, Matrix, MatrixScalar, Real};
 
 /// LU decomposition with partial row pivoting.
 ///
-/// This factorization follows Eigen's `PartialPivLU`: it assumes the input is
-/// square and invertible. Use a future rank-revealing decomposition when a
-/// singularity decision is required.
+/// The unchecked solve path assumes the input is invertible. The checked path
+/// rejects zero pivots and non-finite values without imposing a rank tolerance.
+/// Use a rank-revealing QR or SVD when a numerical rank decision is required.
 ///
 /// # Examples
 ///
@@ -78,11 +78,7 @@ impl<const D: usize, T: Real + MatrixScalar> PartialPivLu<D, T> {
             return Err(DecompositionError::NonFinite);
         }
         let output = Self::decompose(matrix);
-        if !output.lower.iter().all(|value| value.is_finite())
-            || !output.upper.iter().all(|value| value.is_finite())
-        {
-            return Err(DecompositionError::NonFinite);
-        }
+        output.check_finite()?;
         Ok(output)
     }
 
@@ -110,12 +106,18 @@ impl<const D: usize, T: Real + MatrixScalar> PartialPivLu<D, T> {
             return Err(DecompositionError::NonFinite);
         }
         Self::factorize(&mut output);
-        if !output.lower.iter().all(|value| value.is_finite())
-            || !output.upper.iter().all(|value| value.is_finite())
+        output.check_finite()?;
+        Ok(output)
+    }
+
+    #[inline]
+    fn check_finite(&self) -> Result<(), DecompositionError> {
+        if self.lower.iter().any(|value| !value.is_finite())
+            || self.upper.iter().any(|value| !value.is_finite())
         {
             return Err(DecompositionError::NonFinite);
         }
-        Ok(output)
+        Ok(())
     }
 
     /// Computes a partial-pivot LU decomposition into caller-provided storage.
@@ -224,6 +226,43 @@ impl<const D: usize, T: Real + MatrixScalar> PartialPivLu<D, T> {
         solution
     }
 
+    /// Solves `A * X = B`, rejecting zero pivots and non-finite values.
+    ///
+    /// Returns [`DecompositionError::Singular`] for an exactly zero pivot, and
+    /// [`DecompositionError::NonFinite`] for a non-finite factor, right-hand
+    /// side, or result. Nonzero pivots are accepted without a tolerance; success
+    /// does not establish that the system is well-conditioned.
+    #[inline]
+    pub fn try_solve<const P: usize>(
+        &self,
+        rhs: &Matrix<D, P, T>,
+    ) -> Result<Matrix<D, P, T>, DecompositionError> {
+        // Substitution propagates non-finite off-diagonal factors to the
+        // result, even when multiplied by zero. Finite pivots prevent an
+        // infinite divisor from hiding overflow as a finite zero. With no
+        // RHS columns no substitution runs, so check all factors explicitly.
+        if P == 0 {
+            self.check_finite()?;
+        }
+        if rhs.iter().any(|value| !value.is_finite()) {
+            return Err(DecompositionError::NonFinite);
+        }
+        for index in 0..D {
+            let pivot = self.upper[(index, index)];
+            if !pivot.is_finite() {
+                return Err(DecompositionError::NonFinite);
+            }
+            if pivot == T::zero() {
+                return Err(DecompositionError::Singular);
+            }
+        }
+        let solution = self.solve(rhs);
+        if solution.iter().any(|value| !value.is_finite()) {
+            return Err(DecompositionError::NonFinite);
+        }
+        Ok(solution)
+    }
+
     /// Solves `A * X = B` into a caller-provided output matrix.
     #[inline]
     pub fn solve_into<const P: usize>(&self, rhs: &Matrix<D, P, T>, output: &mut Matrix<D, P, T>) {
@@ -254,6 +293,12 @@ impl<const D: usize, T: Real + MatrixScalar> PartialPivLu<D, T> {
     #[inline]
     pub fn inverse(&self) -> Matrix<D, D, T> {
         self.solve(&Matrix::eye())
+    }
+
+    /// Computes the inverse with the failure checks of [`Self::try_solve`].
+    #[inline]
+    pub fn try_inverse(&self) -> Result<Matrix<D, D, T>, DecompositionError> {
+        self.try_solve(&Matrix::eye())
     }
 
     #[inline]
@@ -296,6 +341,41 @@ impl<const D: usize, T: Real + MatrixScalar> Matrix<D, D, T> {
     #[inline]
     pub fn inverse(&self) -> Self {
         self.partial_piv_lu().inverse()
+    }
+
+    /// Solves `self * X = rhs` with checked partial-pivot LU.
+    ///
+    /// Rejects non-finite input, factors or results, and exactly zero pivots.
+    /// No conditioning threshold or regularization is applied. Factor once
+    /// with [`Self::try_partial_piv_lu`] when solving several right-hand sides
+    /// against the same matrix.
+    ///
+    /// ```
+    /// use stack_algebra::{matrix, vector};
+    ///
+    /// let a = matrix![3.0_f64, 1.0; 1.0, 2.0];
+    /// let b = vector![5.0_f64; 5.0];
+    /// let x = a.try_solve(&b).unwrap();
+    /// assert!((a * x - b).norm() < 1e-12);
+    /// ```
+    #[inline]
+    pub fn try_solve<const P: usize>(
+        &self,
+        rhs: &Matrix<D, P, T>,
+    ) -> Result<Matrix<D, P, T>, DecompositionError> {
+        if self.iter().any(|value| !value.is_finite()) {
+            return Err(DecompositionError::NonFinite);
+        }
+        self.partial_piv_lu().try_solve(rhs)
+    }
+
+    /// Computes the inverse with the failure checks of [`Self::try_solve`].
+    ///
+    /// Prefer solving against a right-hand side when the inverse itself is not
+    /// required.
+    #[inline]
+    pub fn try_inverse(&self) -> Result<Self, DecompositionError> {
+        self.try_solve(&Matrix::eye())
     }
 }
 
@@ -414,6 +494,29 @@ mod tests {
             Err(DecompositionError::NonFinite)
         );
         assert_eq!(factor, previous);
+    }
+
+    #[test]
+    fn checked_solve_rejects_nonfinite_off_diagonal_factors() {
+        // Keep the pivots finite to exercise propagation through substitution,
+        // including non-finite values multiplied by an exactly zero RHS.
+        let identity = Matrix::<2, 2, f64>::eye();
+        let rhs = Matrix::<2, 1, f64>::zeros();
+        let no_rhs = Matrix::<2, 0, f64>::zeros();
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut lower = identity.partial_piv_lu();
+            lower.lower[(1, 0)] = invalid;
+            let mut upper = identity.partial_piv_lu();
+            upper.upper[(0, 1)] = invalid;
+            for factor in [lower, upper] {
+                assert_eq!(factor.try_solve(&rhs), Err(DecompositionError::NonFinite));
+                assert_eq!(factor.try_inverse(), Err(DecompositionError::NonFinite));
+                assert_eq!(
+                    factor.try_solve(&no_rhs),
+                    Err(DecompositionError::NonFinite)
+                );
+            }
+        }
     }
 
     #[test]

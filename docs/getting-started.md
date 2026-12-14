@@ -39,7 +39,7 @@ let transition = mat![
     1.0, dt;
     0.0, 1.0;
 ];
-let state = vector![f32 => 10.0; 2.0];
+let state = vector![10.0_f32; 2.0];
 let covariance = diag![1.0, 0.1];
 let process_noise = diag![0.001, 0.0001];
 
@@ -48,18 +48,17 @@ let predicted_covariance = transition * covariance * transition.T() + process_no
 ```
 
 `transition` is a `Matrix<2, 2, f32>` because its shape comes from the entries
-and `dt` supplies the scalar type. `mat!` and `matrix!` are equivalent; either
-accepts `f32 =>` or `f64 =>` to select precision once for the whole literal.
-`vector!` uses the same syntax: semicolons make a column vector, commas a row
-vector. `T()` returns a transposed copy.
+and `dt` supplies the scalar type. `mat!` and `matrix!` are equivalent. All
+literal constructors infer one scalar type from their values or surrounding
+code. `vector!` uses the same syntax: semicolons make a column vector, commas a
+row vector. `T()` returns a transposed copy.
 
 | Construction | Example | Type selection |
 | --- | --- | --- |
-| Matrix literal | `mat![f32 => 1.0, 2.0; 3.0, 4.0]` | Shape from entries, scalar from prefix |
+| Matrix literal | `mat![1.0_f32, 2.0; 3.0, 4.0]` | Shape from entries, `f32` from typed value |
 | Inferred matrix | `mat![1.0, dt; 0.0, 1.0]` | Shape from entries, scalar from values or use |
-| Diagonal values | `diag![0.1, 0.2, 0.3]` | Square dimension from value count, `f32` |
-| Typed diagonal | `diag![f64 => 0.1, 0.2, 0.3]` | Square dimension from value count, selected scalar |
-| Repeated diagonal | `diag![0.1; 8]` | Fixed `8`-by-`8`, `f32`; typed prefix also supported |
+| Diagonal values | `diag![0.1, 0.2, 0.3]` | Square dimension from value count, scalar from values or use |
+| Repeated diagonal | `diag![0.1_f32; 8]` | Fixed `8`-by-`8`, `f32` from typed value |
 | Existing diagonal array | `Matrix::from_diagonal(values)` | Dimensions and scalar from the array |
 | Zero or one fill | `zeros!(2, 3)`, `ones!(2, 3, f64)` | Fixed dimensions, `f32` unless selected |
 | Identity | `eye!(3)`, `eye!(3, f64)` | Fixed square dimension, `f32` unless selected |
@@ -72,15 +71,16 @@ copies it to the `N` diagonal entries.
 
 ### Choose precision once
 
-Literal macros follow Rust's type inference. An unconstrained
-`mat![1.0, 2.0]` is `f64`, even though the `Matrix` type defaults to `f32`.
-For embedded work, a `f32 =>` prefix, an `f32` variable, or a typed destination
-makes the intended precision clear. The existing defaults for `diag!` and
-shaped `zeros!`, `ones!`, and `eye!` remain `f32`.
+Literal macros follow Rust's type inference, like arrays and `vec!`. An
+unconstrained `mat![1.0, 2.0]` or `diag![1.0, 2.0]` stores `f64`, even though
+the `Matrix` type defaults to `f32`; integer literals default to `i32`.
+For embedded work, an `_f32` suffix on any value, an `f32` variable, or a typed
+destination makes the intended precision clear. The first entry has no special
+priority: all entries must have a compatible type. The shaped `zeros!`,
+`ones!`, and `eye!` forms retain their `f32` defaults.
 
-The prefix checks types; it does not cast values or allow mixed `f32`/`f64`
-arithmetic. Use `Matrix::cast` when you intentionally cross a precision
-boundary.
+Constructors do not cast values or allow mixed `f32`/`f64` arithmetic. Use
+`Matrix::cast` when you intentionally cross a precision boundary.
 
 ### Reuse output storage
 
@@ -91,7 +91,7 @@ reuse output with the existing `*_into` methods:
 ```rust
 use stack_algebra::{mat, zeros};
 
-let a = mat![f32 => 1.0, 2.0; 3.0, 4.0];
+let a = mat![1.0_f32, 2.0; 3.0, 4.0];
 let mut product = zeros!();
 a.mul_into(&a, &mut product); // Infers Matrix<2, 2, f32> for product.
 ```
@@ -152,6 +152,25 @@ name.
 | Rank-deficient or ill-conditioned least squares | SVD |
 | Symmetric eigenvalue problem | Self-adjoint eigendecomposition |
 
+For a general square system, `try_solve` factors and solves in one expression:
+
+```rust
+use stack_algebra::{mat, vector};
+
+let a = mat![3.0_f64, 1.0; 1.0, 2.0];
+let b = vector![5.0_f64; 5.0];
+let x = a.try_solve(&b).unwrap();
+assert!((a * x - b).norm() < 1e-12);
+```
+
+This uses partial-pivot LU. It reports `DecompositionError::Singular` for an
+exact zero pivot and `NonFinite` for nonfinite inputs, factors, or results.
+`try_inverse()` uses the same checks when an explicit inverse is required.
+These checks do not estimate conditioning or introduce a numerical rank
+threshold. Use pivoted QR or SVD when rank decisions are part of the problem.
+An existing LU factor also offers `try_solve` and `try_inverse`; its ordinary
+`solve` and `inverse` keep their unchecked numerical contract.
+
 For example, solve a small SPD system with Cholesky:
 
 ```rust
@@ -170,6 +189,25 @@ let x = factor.solve(&b);
 If the same kind of system is solved repeatedly, keep the factor object and
 recompute it instead of rebuilding surrounding storage on every iteration.
 [Choosing an API](api-usage.md) shows those reuse patterns.
+
+## Normalize external values
+
+`try_normalize()` returns `None` for an empty, zero, or nonfinite matrix or
+vector. It scales finite nonzero components before computing their norm, so
+even a vector whose original magnitude exceeds the scalar range has a valid
+unit direction:
+
+```rust
+use stack_algebra::vector;
+
+let direction = vector![f32::MAX; f32::MAX; 0.0].try_normalize().unwrap();
+assert!((direction.norm() - 1.0).abs() < 2e-7);
+assert!(vector![0.0_f32; 0.0; 0.0].try_normalize().is_none());
+```
+
+The existing `normalize()` directly divides by the norm and does not validate
+the input. Checked normalization is an explicit operation; ordinary vector
+arithmetic does not repeat it.
 
 ## `no_std` and embedded use
 

@@ -31,22 +31,8 @@ use crate::{Matrix, MatrixScalar, Real, ReductionScalar, Vector, Wxyz};
 
 /// Normalizes finite, nonzero components without forming their unscaled norm.
 pub(crate) fn normalize_components<const N: usize, T: Real>(values: [T; N]) -> Option<[T; N]> {
-    let mut scale = T::zero();
-    for value in values {
-        if !value.is_finite() {
-            return None;
-        }
-        scale = scale.max(value.abs());
-    }
-    if scale == T::zero() {
-        return None;
-    }
-    let scaled = values.map(|value| value / scale);
-    let norm = scaled
-        .iter()
-        .fold(T::zero(), |sum, value| sum + *value * *value)
-        .sqrt();
-    Some(scaled.map(|value| value / norm))
+    let [values] = crate::num::normalize_components([values])?;
+    Some(values)
 }
 
 fn is_rotation_matrix<T: Real>(matrix: &Matrix<3, 3, T>) -> bool {
@@ -459,6 +445,7 @@ impl<T: Real + MatrixScalar + ReductionScalar> AngleAxis<T> {
 /// A `RotationMatrix` can only be constructed from an orthonormal, finite
 /// 3-by-3 matrix or a valid quaternion. Its [`RotationMatrix::apply`] method
 /// applies the rotation to a direction without translation.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct RotationMatrix<T> {
@@ -498,7 +485,32 @@ pub struct AffineTransform<T> {
     matrix: Matrix<4, 4, T>,
 }
 
+impl<T> RotationMatrix<T> {
+    /// Borrows the underlying matrix without permitting coefficient changes.
+    #[inline]
+    pub const fn matrix(&self) -> &Matrix<3, 3, T> {
+        &self.matrix
+    }
+
+    /// Removes the rotation wrapper without copying elements.
+    #[inline]
+    pub fn into_matrix(self) -> Matrix<3, 3, T> {
+        self.matrix
+    }
+}
+
 impl<T: Real + MatrixScalar + ReductionScalar> RotationMatrix<T> {
+    // A Rotation has already established finite unit coefficients. Converting
+    // it must not repeat normalization or matrix validation.
+    #[inline]
+    pub(crate) fn from_rotation<To, From>(
+        rotation: &crate::robotics::Rotation<To, From, T>,
+    ) -> Self {
+        Self {
+            matrix: rotation.matrix(),
+        }
+    }
+
     /// Returns the identity rotation.
     #[inline]
     pub fn identity() -> Self {
@@ -517,12 +529,6 @@ impl<T: Real + MatrixScalar + ReductionScalar> RotationMatrix<T> {
     #[inline]
     pub fn from_matrix(matrix: Matrix<3, 3, T>) -> Option<Self> {
         is_rotation_matrix(&matrix).then_some(Self { matrix })
-    }
-
-    /// Returns the underlying matrix.
-    #[inline]
-    pub fn matrix(&self) -> &Matrix<3, 3, T> {
-        &self.matrix
     }
 
     /// Applies this rotation to a vector.

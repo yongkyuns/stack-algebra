@@ -65,7 +65,7 @@ fn direct_covariance_and_leading_factor_respect_active_dimensions() {
     let source: Factor<2, 4> = source;
     assert_eq!(
         source.covariance(3).unwrap(),
-        stack_algebra::mat![f32 => 4.0, 1.0; 1.0, 1.25]
+        stack_algebra::mat![4.0_f32, 1.0; 1.0, 1.25]
     );
     assert_eq!(source.covariance(0).unwrap(), Matrix::zeros());
     assert_eq!(source.covariance(4), Err(NumericalError::NonFinite));
@@ -94,13 +94,13 @@ fn direct_covariance_and_leading_factor_respect_active_dimensions() {
 #[test]
 fn right_triangular_product_writes_a_view_and_ignores_lower_entries() {
     let upper =
-        stack_algebra::mat![f32 => 2.0, 0.0, 0.5; f32::NAN, 0.0, -0.3; f32::NAN, f32::NAN, 0.0];
-    let lhs = stack_algebra::mat![f32 => 1.0, 2.0, 3.0; -1.0, 4.0, 0.2];
+        stack_algebra::mat![2.0_f32, 0.0, 0.5; f32::NAN, 0.0, -0.3; f32::NAN, f32::NAN, 0.0];
+    let lhs = stack_algebra::mat![1.0_f32, 2.0, 3.0; -1.0, 4.0, 0.2];
     let mut output = Factor::<2, 5>::from_fn(|_, _| 99.0);
     upper
         .upper_triangular()
         .premul_into(&lhs, &mut output.block_mut_at::<2, 3, 0, 1>());
-    let expected = lhs * stack_algebra::mat![f32 => 2.0, 0.0, 0.5; 0.0, 0.0, -0.3; 0.0, 0.0, 0.0];
+    let expected = lhs * stack_algebra::mat![2.0_f32, 0.0, 0.5; 0.0, 0.0, -0.3; 0.0, 0.0, 0.0];
     assert_eq!(output.block_at::<2, 3, 0, 1>().to_matrix(), expected);
     for row in output.rows() {
         assert_eq!(row[0], 99.0);
@@ -140,13 +140,13 @@ fn compensated_lanes_retain_precision_and_finite_interleaved_extremes() {
 
 #[test]
 fn gainless_conditioning_and_factor_transform_preserve_the_full_posterior() {
-    let error = Factor::from_view(&stack_algebra::mat![f32 =>
-        1.0, 0.2, -0.1, 0.0, 0.0;
+    let error = Factor::from_view(&stack_algebra::mat![
+        1.0_f32, 0.2, -0.1, 0.0, 0.0;
         0.1, 0.8, 0.2, 0.0, 0.0;
         0.0, 0.3, 0.7, 0.0, 0.0;
     ]);
-    let observation = Factor::from_view(&stack_algebra::mat![f32 =>
-        0.8, 0.4, 0.1, 0.3, 0.0;
+    let observation = Factor::from_view(&stack_algebra::mat![
+        0.8_f32, 0.4, 0.1, 0.3, 0.0;
         0.2, 0.1, 0.7, 0.1, 0.4;
     ]);
     let residual = Vector::from_array([0.3, -0.2]);
@@ -165,7 +165,7 @@ fn gainless_conditioning_and_factor_transform_preserve_the_full_posterior() {
     let mut error = error;
     let mut observation = observation;
     let mut output = Conditioned::<3, 0>::zero();
-    let map = stack_algebra::mat![f32 => 1.0, 0.2, 0.0; 0.0, 1.0, 0.0; -0.1, 0.0, 1.0];
+    let map = stack_algebra::mat![1.0_f32, 0.2, 0.0; 0.0, 1.0, 0.0; -0.1, 0.0, 1.0];
     condition_selected_in_place_into(
         &mut error,
         &mut observation,
@@ -204,9 +204,9 @@ fn gainless_conditioning_and_factor_transform_preserve_the_full_posterior() {
 
 #[test]
 fn scalar_conditioning_rejects_exhausted_sources_and_validates_before_writes() {
-    let mut error = Factor::from_view(&stack_algebra::mat![f32 => 1.0, 0.0; 0.0, 1.0]);
+    let mut error = Factor::from_view(&stack_algebra::mat![1.0_f32, 0.0; 0.0, 1.0]);
     let mut observation =
-        Factor::from_view(&stack_algebra::mat![f32 => 0.26, 0.7; -0.31, 0.6; 0.77, 0.41]);
+        Factor::from_view(&stack_algebra::mat![0.26_f32, 0.7; -0.31, 0.6; 0.77, 0.41]);
     let residual = Vector::from_array([0.1, 0.2, 0.3]);
     let original_error = error;
     let original_observation = observation;
@@ -248,8 +248,8 @@ fn scalar_conditioning_rejects_exhausted_sources_and_validates_before_writes() {
 
 #[test]
 fn tiny_scalar_pivot_can_have_finite_gain_with_an_infinite_reciprocal() {
-    let mut error = Factor::from_view(&stack_algebra::mat![f32 => 1.0, 0.0]);
-    let observation = Factor::from_view(&stack_algebra::mat![f32 => 1.0e-20, 1.0e-20]);
+    let mut error = Factor::from_view(&stack_algebra::mat![1.0_f32, 0.0]);
+    let observation = Factor::from_view(&stack_algebra::mat![1.0e-20_f32, 1.0e-20]);
     let result = condition_selected(
         &mut error,
         &observation,

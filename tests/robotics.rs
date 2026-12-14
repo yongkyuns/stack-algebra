@@ -61,8 +61,8 @@ fn framed_casts_retain_primitive_conversion_semantics() {
 
 #[test]
 fn triad_recovers_rotation_and_rejects_undefined_direction_pairs() {
-    let primary = vector![f64 => 0.2; -0.7; 1.3];
-    let secondary = vector![f64 => 1.4; 0.3; -0.2];
+    let primary = vector![0.2_f64; -0.7; 1.3];
+    let secondary = vector![1.4_f64; 0.3; -0.2];
     let truth = Rotation::<World, Sensor, f64>::from_euler_zyx(0.4, -0.2, 1.1)
         .unwrap()
         .matrix();
@@ -83,14 +83,14 @@ fn triad_recovers_rotation_and_rejects_undefined_direction_pairs() {
         assert!((f64::from(*actual) - expected).abs() < 3.0e-7);
     }
 
-    let z = vector![f32 => 0.0; 0.0; 1.0];
-    let x = vector![f32 => 1.0; 0.0; 0.0];
+    let z = vector![0.0_f32; 0.0; 1.0];
+    let x = vector![1.0_f32; 0.0; 0.0];
     assert!(triad_rotation(&Vector::zeros(), &x, &z, &x).is_none());
     assert!(triad_rotation(&z, &(z * 2.0), &z, &x).is_none());
     assert!(triad_rotation(&z, &x, &z, &z).is_none());
     assert!(triad_rotation(&z, &vector![f32::NAN; 0.0; 0.0], &z, &x).is_none());
     // A small but representable transverse direction is not thresholded away.
-    let nearly_parallel = vector![f32 => 1.0e-8; 0.0; 1.0];
+    let nearly_parallel = vector![1.0e-8_f32; 0.0; 1.0];
     assert_eq!(
         triad_rotation(&z, &nearly_parallel, &z, &nearly_parallel),
         Some(Matrix::eye())
@@ -100,10 +100,10 @@ fn triad_recovers_rotation_and_rejects_undefined_direction_pairs() {
 #[test]
 fn triad_left_direction_matches_independent_central_differences() {
     let input = [
-        vector![f64 => 0.2; -0.7; 1.3],
-        vector![f64 => 1.4; 0.3; -0.2],
-        vector![f64 => -0.4; 0.8; 1.1],
-        vector![f64 => 0.9; 1.2; -0.3],
+        vector![0.2_f64; -0.7; 1.3],
+        vector![1.4_f64; 0.3; -0.2],
+        vector![-0.4_f64; 0.8; 1.1],
+        vector![0.9_f64; 1.2; -0.3],
     ];
     let rotation = triad_rotation(&input[0], &input[1], &input[2], &input[3]).unwrap();
     let step = 1.0e-6;
@@ -200,12 +200,10 @@ fn raw_quaternion_fields_and_operators_preserve_hamilton_order() {
     let huge = Quaternion::new(1e308_f64, 0.0, 0.0, 0.0);
     assert!((huge.inverse().unwrap().w / 1e-308 - 1.0).abs() < 1e-14);
     let turn =
-        Quaternion::from_axis_angle(&vector![f64 => 0.0; 0.0; 1.0], core::f64::consts::FRAC_PI_2)
+        Quaternion::from_axis_angle(&vector![0.0_f64; 0.0; 1.0], core::f64::consts::FRAC_PI_2)
             .unwrap();
     let midpoint = Quaternion::identity().slerp(&turn, 0.5).unwrap();
-    let rotated = midpoint
-        .rotate_vector(&vector![f64 => 1.0; 0.0; 0.0])
-        .unwrap();
+    let rotated = midpoint.rotate_vector(&vector![1.0_f64; 0.0; 0.0]).unwrap();
     assert!((rotated.x - core::f64::consts::FRAC_1_SQRT_2).abs() < 4e-16);
     assert!((rotated.y - core::f64::consts::FRAC_1_SQRT_2).abs() < 4e-16);
 }
@@ -287,9 +285,9 @@ fn angular_distance_handles_identity_antipodes_and_tiny_angles() {
 #[test]
 fn matrix_validation_rejects_non_rotations_and_handles_half_turns() {
     for invalid in [
-        mat![f32 => 2.0, 0.0, 0.0; 0.0, 2.0, 0.0; 0.0, 0.0, 2.0],
-        mat![f32 => 1.0, 0.0, 0.0; 0.0, 1.0, 0.0; 0.0, 0.0, -1.0],
-        mat![f32 => 1.0, 0.1, 0.0; 0.0, 1.0, 0.0; 0.0, 0.0, 1.0],
+        mat![2.0_f32, 0.0, 0.0; 0.0, 2.0, 0.0; 0.0, 0.0, 2.0],
+        mat![1.0_f32, 0.0, 0.0; 0.0, 1.0, 0.0; 0.0, 0.0, -1.0],
+        mat![1.0_f32, 0.1, 0.0; 0.0, 1.0, 0.0; 0.0, 0.0, 1.0],
     ] {
         assert!(Quaternion::from_rotation_matrix(&invalid).is_none());
         assert!(RotationMatrix::from_matrix(invalid).is_none());
@@ -351,7 +349,7 @@ fn euler_zyx_roundtrips_regular_and_singular_rotations() {
 #[test]
 fn homogeneous_rotation_derivative_matches_independent_central_difference() {
     let q = Quaternion::new(0.4_f64, 0.3, -0.2, 0.6);
-    let a = vector![f64 => 1.1; -0.7; 0.3];
+    let a = vector![1.1_f64; -0.7; 0.3];
     let jacobian = rotation_derivative(q, &a);
     let h = 1e-6;
     for column in 0..4 {
@@ -365,8 +363,7 @@ fn homogeneous_rotation_derivative_matches_independent_central_difference() {
         }
     }
     assert!(
-        (skew(&a) * vector![f64 => 0.2; 0.1; -0.3] - a.cross(&vector![f64 => 0.2; 0.1; -0.3]))
-            .norm()
+        (skew(&a) * vector![0.2_f64; 0.1; -0.3] - a.cross(&vector![0.2_f64; 0.1; -0.3])).norm()
             < 1e-15
     );
 }
@@ -389,7 +386,7 @@ fn normalization_derivative_matches_f64_model_across_f32_scales() {
         }
     }
     let unit = UnitQuaternion::from_quaternion(raw).unwrap().quaternion();
-    let angle = vector![f32 => 0.2; -0.4; 0.3];
+    let angle = vector![0.2_f32; -0.4; 0.3];
     let restored = left_project(unit, left_lift(unit, &angle));
     assert!((restored - angle).norm() < 2e-7);
 }
@@ -406,7 +403,7 @@ fn z_axis_jacobian(theta: f64) -> Matrix<3, 3, f64> {
 #[test]
 fn left_jacobian_preserves_f32_accuracy_and_uses_full_f64_precision() {
     for theta in [0.0_f64, 1e-9, 1e-5, 0.5, 0.99, 1.0, 2.5] {
-        let a = vector![f64 => 0.0; 0.0; theta];
+        let a = vector![0.0_f64; 0.0; theta];
         assert!((left_jacobian(&a) - z_axis_jacobian(theta)).norm() < 4e-16);
         let single: Vector<3, f32> = a.cast();
         let actual: Matrix<3, 3, f64> = left_jacobian(&single).cast();
@@ -417,7 +414,7 @@ fn left_jacobian_preserves_f32_accuracy_and_uses_full_f64_precision() {
 #[test]
 fn euler_jacobians_match_left_and_right_rotation_perturbations() {
     use stack_algebra::robotics::{euler_zyx_left_jacobian, euler_zyx_right_jacobian, Unframed};
-    let angles = vector![f64 => 0.4; -0.2; 0.7];
+    let angles = vector![0.4_f64; -0.2; 0.7];
     let q = UnitQuaternion::from_euler_zyx(angles.x, angles.y, angles.z).unwrap();
     let left = euler_zyx_left_jacobian(&angles).unwrap();
     let right = euler_zyx_right_jacobian(&angles).unwrap();
@@ -437,8 +434,8 @@ fn euler_jacobians_match_left_and_right_rotation_perturbations() {
             assert!((right[(row, column)] - right_difference[row]).abs() < 3e-9);
         }
     }
-    let lock = vector![f64 => 0.4; core::f64::consts::FRAC_PI_2; 0.7];
+    let lock = vector![0.4_f64; core::f64::consts::FRAC_PI_2; 0.7];
     assert!(euler_zyx_left_jacobian(&lock).is_none());
     assert!(euler_zyx_right_jacobian(&lock).is_none());
-    assert!(euler_zyx_left_jacobian(&vector![f64 => f64::NAN; 0.0; 0.0]).is_none());
+    assert!(euler_zyx_left_jacobian(&vector![f64::NAN; 0.0; 0.0]).is_none());
 }

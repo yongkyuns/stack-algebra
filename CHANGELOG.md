@@ -10,6 +10,12 @@ Rust 1.87 remains the minimum supported version.
 
 ### Added
 
+- Checked `Matrix::try_normalize`, `try_solve`, and `try_inverse`; checked LU
+  solves and inversion with typed singular/nonfinite failures. Existing direct
+  operations retain their numerical contract.
+- `Rotation::to_rotation_matrix()` and frame-preserving cached rotation matrices
+  with typed composition, inverse, vector/point operators, and explicit raw
+  matrix adapters. Conversion reuses the unit invariant without normalization.
 - Constant element access on blocks, maps, strided maps, and row/column views;
   constant row/column selection; and borrowed `segment_at::<LEN, START>()` /
   `segment_mut_at` vector views. Invalid fixed coordinates fail at compile time.
@@ -35,6 +41,11 @@ Rust 1.87 remains the minimum supported version.
 
 ### Changed
 
+- Literal constructors `mat!` / `matrix!`, `vector!`, and `diag!` use ordinary
+  Rust type inference from values or surrounding code, without a scalar-prefix
+  syntax. `diag!` no longer forces `f32`: unconstrained floating-point literals
+  default to `f64` and integer literals to `i32`. A typed value or destination
+  selects precision; mixed explicit scalar types remain compile-time errors.
 - Math selection is explicit. `std` is now the default and no longer enables
   the Rust `libm` dependency. Bare-metal consumers must use
   `default-features = false, features = ["portable-math"]`; selecting neither
@@ -74,10 +85,9 @@ This section prepares the stable `0.3.0` release; no publication date or release
 
 ### Added
 
-- `mat!` shorthand and optional `Scalar =>` selection in matrix/vector literals,
-  arbitrary-length and repeated `diag!` literals, `Matrix::from_diagonal`, and
-  context-inferred `zeros!()`, `ones!()`, and `eye!()`. Existing constructor
-  defaults remain unchanged; all forms use the same fixed-size inline storage.
+- `mat!` shorthand, arbitrary-length and repeated `diag!` literals,
+  `Matrix::from_diagonal`, and context-inferred `zeros!()`, `ones!()`, and
+  `eye!()`. All forms use the same fixed-size inline storage.
 - Rust 1.87 minimum-supported-Rust-version declaration and CI gate.
 - Executable estimation, mapped least-squares, and embedded resource-budget examples.
 - Guarded manual release workflow with version verification, package validation, and optional crates.io publication.

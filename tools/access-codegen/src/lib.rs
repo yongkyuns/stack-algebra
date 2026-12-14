@@ -187,9 +187,12 @@ pub fn scale_left(matrix: &Matrix<3, 3>, alpha: f32) -> Matrix<3, 3> {
 
 #[cfg(feature = "robotics")]
 mod robotics {
-    use stack_algebra::robotics::{Point3, Vector3};
+    use stack_algebra::robotics::{Point3, Rotation, RotationMatrix, Vector3};
+    use stack_algebra::Matrix;
 
     pub enum Sensor {}
+    pub enum Earth {}
+    pub enum Car {}
 
     #[no_mangle]
     pub fn cast_unframed(vector: &Vector3<Sensor>) -> Vector3<Sensor, f64> {
@@ -229,5 +232,80 @@ mod robotics {
     #[no_mangle]
     pub fn vector_scale_left(vector: Vector3<Sensor>, alpha: f32) -> Vector3<Sensor> {
         alpha * vector
+    }
+
+    #[no_mangle]
+    pub fn rotation_matrix_raw(rotation: &Rotation<Earth, Sensor>) -> Matrix<3, 3> {
+        rotation.matrix()
+    }
+
+    #[no_mangle]
+    pub fn rotation_matrix_framed(rotation: &Rotation<Earth, Sensor>) -> Matrix<3, 3> {
+        rotation.to_rotation_matrix().into_matrix()
+    }
+
+    #[no_mangle]
+    pub fn cached_rotate_raw(
+        rotation: &RotationMatrix<Earth, Sensor>,
+        vector: Vector3<Sensor>,
+    ) -> Vector3<Earth> {
+        Vector3::from_vector(rotation.as_matrix() * vector.as_vector())
+    }
+
+    #[no_mangle]
+    pub fn cached_rotate_framed(
+        rotation: &RotationMatrix<Earth, Sensor>,
+        vector: Vector3<Sensor>,
+    ) -> Vector3<Earth> {
+        rotation * vector
+    }
+
+    #[no_mangle]
+    pub fn cached_inverse_raw(rotation: &RotationMatrix<Earth, Sensor>) -> Matrix<3, 3> {
+        rotation.as_matrix().T()
+    }
+
+    #[no_mangle]
+    pub fn cached_inverse_framed(rotation: &RotationMatrix<Earth, Sensor>) -> Matrix<3, 3> {
+        rotation.inverse().into_matrix()
+    }
+
+    #[no_mangle]
+    pub fn cached_compose_raw(
+        left: &RotationMatrix<Earth, Car>,
+        right: &RotationMatrix<Car, Sensor>,
+    ) -> Matrix<3, 3> {
+        left.as_matrix() * right.as_matrix()
+    }
+
+    #[no_mangle]
+    pub fn cached_compose_framed(
+        left: &RotationMatrix<Earth, Car>,
+        right: &RotationMatrix<Car, Sensor>,
+    ) -> Matrix<3, 3> {
+        (left * right).into_matrix()
+    }
+
+    #[no_mangle]
+    pub fn cached_reuse_raw(
+        rotation: &Rotation<Earth, Sensor>,
+        a: Vector3<Sensor>,
+        b: Vector3<Sensor>,
+    ) -> [Vector3<Earth>; 2] {
+        let matrix = rotation.matrix();
+        [
+            Vector3::from_vector(matrix * a.as_vector()),
+            Vector3::from_vector(matrix * b.as_vector()),
+        ]
+    }
+
+    #[no_mangle]
+    pub fn cached_reuse_framed(
+        rotation: &Rotation<Earth, Sensor>,
+        a: Vector3<Sensor>,
+        b: Vector3<Sensor>,
+    ) -> [Vector3<Earth>; 2] {
+        let matrix = rotation.to_rotation_matrix();
+        [matrix * a, matrix * b]
     }
 }

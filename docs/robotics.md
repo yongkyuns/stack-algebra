@@ -17,8 +17,8 @@ both the core and robotics types support `no_std` without an allocator.
 ```rust
 use stack_algebra::{diag, mat, vector};
 
-let a = mat![f32 => 1.0, 2.0, 3.0; 0.0, 1.0, 0.0; 0.0, 0.0, 1.0];
-let mut v = vector![f32 => 1.0; 2.0; 3.0];
+let a = mat![1.0_f32, 2.0, 3.0; 0.0, 1.0, 0.0; 0.0, 0.0, 1.0];
+let mut v = vector![1.0_f32; 2.0; 3.0];
 v.x += 0.5;
 let y = a * v;
 let covariance = a * diag![0.1, 0.2, 0.3] * a.T();
@@ -84,8 +84,8 @@ Column-vector segments borrow the original elements directly:
 
 ```rust
 use stack_algebra::vector;
-let mut state = vector![f32 => 10.0; 20.0; 30.0; 1.0; 2.0; 3.0];
-let delta = vector![f32 => 0.2; 0.4; 0.6];
+let mut state = vector![10.0_f32; 20.0; 30.0; 1.0; 2.0; 3.0];
+let delta = vector![0.2_f32; 0.4; 0.6];
 *state.segment_mut_at::<3, 3>() += 0.5 * &delta;
 assert_eq!(state.segment_at::<3, 3>().x, 1.1);
 ```
@@ -146,6 +146,43 @@ and reflection. `rotation_matrix` for a raw quaternion is the homogeneous
 quadratic expression: it does not normalize its argument. Its derivative is
 consistent with that expression. This matters when differentiating a numerical
 integrator that normalizes its quaternion at a separate, explicit stage.
+
+### Reuse a rotation matrix without losing its frames
+
+`Rotation::to_rotation_matrix()` returns a
+`robotics::RotationMatrix<To, From, T>`. It stores the nine matrix coefficients
+and keeps the same compile-time frame checks as the quaternion representation:
+
+```rust
+use stack_algebra::robotics::{Rotation, Vector3};
+
+enum Earth {}
+enum Sensor {}
+enum Car {}
+
+let q_es = Rotation::<Earth, Sensor>::from_euler_zyx(0.1, -0.2, 0.3).unwrap();
+let q_cs = Rotation::<Car, Sensor>::from_euler_zyx(0.0, 0.0, 0.2).unwrap();
+let c_es = q_es.to_rotation_matrix();
+let c_ce = q_cs.to_rotation_matrix() * c_es.inverse();
+let velocity_e = Vector3::<Earth>::new(1.0, 2.0, 0.0);
+let velocity_c = c_ce * velocity_e;
+let force_e = c_es * Vector3::<Sensor>::new(0.0, 0.0, -9.81);
+```
+
+Conversion from a validated `Rotation` uses its unit invariant, without another
+normalization or orthogonality check. Inverse transposes the matrix and swaps
+its frame types; composition uses ordinary matrix multiplication. Repeated
+matrix products can accumulate floating-point drift and are not automatically
+orthogonalized. Quaternion composition remains available when maintaining unit
+length during repeated integration is required.
+
+`as_matrix()` explicitly borrows the coefficients for Jacobian or covariance
+algebra. `into_matrix()` removes the frame information and returns the raw
+matrix. Neither permits modifying a stored rotation. Constructing from external
+coefficients uses checked `RotationMatrix::from_matrix`. There is no hidden
+quaternion or additional cached state in the matrix representation, and frame
+names occupy no runtime storage. The existing root `stack_algebra::RotationMatrix<T>`
+continues to support unframed geometry callers.
 
 The robotics module also supplies `skew`, rotation-vector conversion,
 `left_jacobian`, quaternion lift/project and normalization derivatives, ZYX Euler

@@ -1,4 +1,4 @@
-/// Failure reported by a fixed-size matrix decomposition.
+/// Failure reported by a fixed-size matrix decomposition or checked solve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecompositionError {
     /// The input or an intermediate value is not finite.

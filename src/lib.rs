@@ -25,25 +25,26 @@
 //! ```
 //! use stack_algebra::{diag, mat, Matrix};
 //!
-//! let lhs = mat![f32 => 1.0, 2.0, 3.0; 4.0, 5.0, 6.0];
-//! let rhs = mat![f32 => 1.0; 0.0; -1.0];
+//! let lhs = mat![1.0_f32, 2.0, 3.0; 4.0, 5.0, 6.0];
+//! let rhs = mat![1.0_f32; 0.0; -1.0];
 //! let product = lhs * rhs;
 //! assert_eq!(product, mat![-2.0; -2.0]);
 //!
-//! let noise = diag![0.1; 3];
+//! let noise = diag![0.1_f32; 3];
 //! assert_eq!(noise[(2, 2)], 0.1_f32);
 //!
 //! let precise: Matrix<2, 2, f64> = Matrix::eye();
 //! assert_eq!(precise[(0, 0)], 1.0);
 //! ```
 //!
-//! [`mat!`] is a short form of [`matrix!`]. Both infer dimensions from the
-//! entries. Select precision once with `f32 =>` or `f64 =>`, a typed entry, or
-//! the surrounding code. Unconstrained float literals follow Rust's `f64`
-//! default; the default scalar on the `Matrix` type does not change that.
-//! [`diag!`] and the shaped [`zeros!`], [`ones!`], and [`eye!`] forms retain
-//! their `f32` defaults. Empty `zeros!()`, `ones!()`, and `eye!()` invocations
-//! infer the complete matrix type from their use.
+//! [`mat!`] is a short form of [`matrix!`]. Literal constructors infer dimensions
+//! from the entries and one scalar type from all entries and the surrounding
+//! code, like Rust arrays and `vec!`. A typed entry or destination selects
+//! precision. Unconstrained float literals default to `f64` and integer literals
+//! to `i32`, including in [`diag!`]; the default scalar on the `Matrix` type
+//! does not change that. The shaped [`zeros!`], [`ones!`], and [`eye!`] forms
+//! retain their `f32` defaults. Empty `zeros!()`, `ones!()`, and `eye!()`
+//! invocations infer the complete matrix type from their use.
 //!
 //! Matrix values are column-major, matching common numerical and Eigen-style
 //! kernels. Use `from_rows` for readable row-major literals, `from_columns`
@@ -605,11 +606,38 @@ impl<const M: usize, const N: usize, T> Matrix<M, N, T> {
     }
 
     /// Returns a normalized copy divided by the Frobenius norm.
+    ///
+    /// This unchecked operation can return non-finite entries for zero or
+    /// non-finite input, or zeros when the norm overflows. Use
+    /// [`Self::try_normalize`] to normalize finite nonzero values at any scale.
     pub fn normalize(self) -> Self
     where
         T: Real + ReductionScalar,
     {
         self / self.norm()
+    }
+
+    /// Returns a unit-Frobenius-norm value for finite, nonzero input.
+    ///
+    /// Returns `None` for an empty matrix, an all-zero matrix, or any non-finite
+    /// entry. Scaling before computing the norm avoids overflow and underflow
+    /// for extreme finite values, even when the original norm is unrepresentable.
+    ///
+    /// ```
+    /// use stack_algebra::vector;
+    ///
+    /// let direction = vector![f32::MAX; f32::MAX].try_normalize().unwrap();
+    /// assert!((direction.norm() - 1.0).abs() < 1e-6);
+    /// assert!(vector![0.0_f32; 0.0].try_normalize().is_none());
+    /// ```
+    #[inline]
+    pub fn try_normalize(self) -> Option<Self>
+    where
+        T: Real,
+    {
+        Some(Self::from_columns(crate::num::normalize_components(
+            self.data,
+        )?))
     }
 }
 

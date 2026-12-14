@@ -11,7 +11,7 @@
 //!
 //! ```
 //! use stack_algebra::{mat, Factor, Udu};
-//! let mut rows = Factor::from_view(&mat![f32 => 1.0, 1.0e-4; 1.0, 0.0]);
+//! let mut rows = Factor::from_view(&mat![1.0_f32, 1.0e-4; 1.0, 0.0]);
 //! let covariance = Udu::from_full_factor_in_place(&mut rows).unwrap();
 //! assert!((covariance.pivots()[0] - 1.0e-8).abs() < 2.0e-15);
 //! ```
@@ -31,8 +31,8 @@ use crate::{Float, Matrix, MatrixRead, MatrixWrite, StridedMap, StridedMapMut, V
 ///
 /// ```
 /// use stack_algebra::{mat, covariance::projected_diagonal};
-/// let covariance = mat![f64 => 4.0, 1.0; 1.0, 3.0];
-/// let difference = mat![f64 => 1.0, -1.0];
+/// let covariance = mat![4.0_f64, 1.0; 1.0, 3.0];
+/// let difference = mat![1.0_f64, -1.0];
 /// assert_eq!(projected_diagonal(&covariance, &difference)[0], 5.0);
 /// ```
 #[inline]
